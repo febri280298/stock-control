@@ -12,12 +12,25 @@ use Illuminate\Support\Facades\DB;
 
 class TransactionController extends Controller
 {
+    // GET /transactions
+    // - Tanpa per_page : semua data sekaligus (dipakai Export History Excel). Urutan: terbaru dulu.
+    // - Dengan per_page: dipaginasi di server (dipakai halaman History). Transaksi Masuk yang masih
+    //   Before Check QC (belum di-approve) naik ke paling atas, lalu terbaru dulu.
     public function index(Request $request)
     {
-        $query = Transaction::with('part', 'user', 'poItem.po')->orderBy('date', 'desc')->orderBy('id', 'desc');
+        $query = Transaction::with('part', 'user', 'poItem.po');
 
         if ($request->type) {
             $query->where('type', $request->type);
+        }
+        if ($request->filled('status_qc')) {
+            $query->where('status_qc', $request->status_qc);
+        }
+        if ($request->filled('date_from')) {
+            $query->whereDate('date', '>=', $request->date_from);
+        }
+        if ($request->filled('date_to')) {
+            $query->whereDate('date', '<=', $request->date_to);
         }
         if ($request->search) {
             $query->whereHas('part', function ($q) use ($request) {
@@ -26,28 +39,57 @@ class TransactionController extends Controller
             });
         }
 
-        return response()->json($query->get()->map(function ($t) {
-            return [
-                'id'         => $t->id,
-                'type'       => $t->type,
-                'qty'        => $t->qty,
-                'qty_ok'     => $t->qty_ok ?? $t->qty,
-                'date'       => $t->date,
-                'time'       => $t->time,
-                'status_qc'  => $t->status_qc,
-                'keterangan' => $t->keterangan,
-                'supplier'   => $t->supplier,
-                'tujuan'     => $t->tujuan,
-                'kategori_keluar'    => $t->kategori_keluar,
-                'po_number'          => $t->poItem->po->po_number ?? null,
-                'keterangan_non_po'  => $t->keterangan_non_po,
-                'part_number' => $t->part->part_number ?? '',
-                'part_name'   => $t->part->part_name ?? '',
-                'commodity'   => $t->part->commodity ?? '',
-                'model'       => $t->part->model ?? '',
-                'input_by'    => $t->user->name ?? '-',
-            ];
-        }));
+        if ($request->filled('per_page')) {
+            $perPage = max(10, min(100, (int) $request->per_page));
+
+            $page = $query
+                ->orderByRaw("CASE WHEN type = 'masuk' AND status_qc = 'Before Check QC' THEN 0 ELSE 1 END")
+                ->orderBy('date', 'desc')
+                ->orderBy('id', 'desc')
+                ->paginate($perPage)
+                ->through(fn ($t) => $this->formatTransaction($t));
+
+            return response()->json($page);
+        }
+
+        $query->orderBy('date', 'desc')->orderBy('id', 'desc');
+
+        return response()->json($query->get()->map(fn ($t) => $this->formatTransaction($t)));
+    }
+
+    // GET /transactions/summary -> ringkasan ringan buat dashboard & badge QC (tanpa narik semua transaksi)
+    public function summary()
+    {
+        $pending = Transaction::where('type', 'masuk')->where('status_qc', 'Before Check QC');
+
+        return response()->json([
+            'before_qc_count' => (clone $pending)->count(),
+            'before_qc_qty'   => (int) (clone $pending)->sum(DB::raw('COALESCE(qty_ok, qty)')),
+        ]);
+    }
+
+    private function formatTransaction($t): array
+    {
+        return [
+            'id'         => $t->id,
+            'type'       => $t->type,
+            'qty'        => $t->qty,
+            'qty_ok'     => $t->qty_ok ?? $t->qty,
+            'date'       => $t->date,
+            'time'       => $t->time,
+            'status_qc'  => $t->status_qc,
+            'keterangan' => $t->keterangan,
+            'supplier'   => $t->supplier,
+            'tujuan'     => $t->tujuan,
+            'kategori_keluar'    => $t->kategori_keluar,
+            'po_number'          => $t->poItem->po->po_number ?? null,
+            'keterangan_non_po'  => $t->keterangan_non_po,
+            'part_number' => $t->part->part_number ?? '',
+            'part_name'   => $t->part->part_name ?? '',
+            'commodity'   => $t->part->commodity ?? '',
+            'model'       => $t->part->model ?? '',
+            'input_by'    => $t->user->name ?? '-',
+        ];
     }
 
     public function store(Request $request)
@@ -58,10 +100,19 @@ class TransactionController extends Controller
             'qty'                => 'required|integer|min:1',
             'date'               => 'required|date',
             'status_qc'          => 'required|string',
-            'kategori_keluar'    => 'required_if:type,keluar|in:po,non_po',
-            'po_item_id'         => 'required_if:kategori_keluar,po|nullable|exists:po_items,id',
+            'kategori_keluar'    => 'required_if:type,keluar|in:po,non_po,replacement',
+            'po_item_id'         => 'required_if:kategori_keluar,po,replacement|nullable|exists:po_items,id',
             'keterangan_non_po'  => 'required_if:kategori_keluar,non_po|nullable|string',
+            'keterangan'         => 'required_if:kategori_keluar,replacement|nullable|string',
+        ], [
+            'keterangan.required_if' => 'Alasan replacement wajib diisi di kolom Keterangan.',
         ]);
+
+        // Replacement (kirim ulang part NG untuk PO yang sudah close) hanya boleh admin & pcd
+        if ($request->type === 'keluar' && $request->kategori_keluar === 'replacement'
+            && !in_array($request->user()->role ?? 'user', ['admin', 'pcd'], true)) {
+            return response()->json(['message' => 'Replacement hanya bisa diinput oleh admin atau PCD.'], 403);
+        }
 
         $part = Part::where('part_number', $request->part_number)->firstOrFail();
 
@@ -80,6 +131,27 @@ class TransactionController extends Controller
             $sisa = $poItem->qty_order - $poItem->qty_delivered;
             if ($request->qty > $sisa) {
                 return response()->json(['message' => "Qty keluar melebihi sisa PO (sisa: {$sisa})"], 422);
+            }
+        }
+
+        // Replacement: PO sudah close, jadi progress PO TIDAK ikut berubah (addDelivery tidak dipanggil).
+        // Stok tetap berkurang karena barangnya memang keluar. Batas: total replacement satu item
+        // tidak boleh melebihi qty yang sudah terkirim ke customer.
+        $isReplacement = $request->type === 'keluar' && $request->kategori_keluar === 'replacement';
+        if ($isReplacement) {
+            $poItem = PoItem::findOrFail($request->po_item_id);
+
+            if ($poItem->part_id !== $part->id) {
+                return response()->json(['message' => 'Part number tidak sesuai dengan item PO yang dipilih!'], 422);
+            }
+
+            $sudahReplacement = (int) Transaction::where('po_item_id', $poItem->id)
+                ->where('type', 'keluar')->where('kategori_keluar', 'replacement')->sum('qty');
+            $maks = (int) $poItem->qty_delivered - $sudahReplacement;
+            if ($request->qty > $maks) {
+                return response()->json([
+                    'message' => "Qty replacement melebihi batas (terkirim {$poItem->qty_delivered}, sudah di-replace {$sudahReplacement}, sisa yang bisa di-replace {$maks}).",
+                ], 422);
             }
         }
 
@@ -108,11 +180,11 @@ class TransactionController extends Controller
             'user_id'           => $request->user()->id,
         ]);
 
-        if ($poItem) {
+        if ($poItem && !$isReplacement) {
             $poItem->addDelivery($request->qty);
         }
 
-        $label = $request->type === 'masuk' ? 'Barang masuk' : 'Barang keluar';
+        $label = $request->type === 'masuk' ? 'Barang masuk' : ($isReplacement ? 'Barang keluar (REPLACEMENT PO ' . ($poItem->po->po_number ?? '-') . ')' : 'Barang keluar');
         ActivityLogger::log(
             $request, 'create', 'Transaction', $transaction->id,
             "{$label}: {$part->part_number} ({$part->part_name}) qty {$request->qty}"
@@ -177,8 +249,9 @@ class TransactionController extends Controller
             $t->part->increment('stock', $t->qty);
         }
 
-        // Rollback qty_delivered di PO item kalau transaksi ini terikat PO
-        if ($t->poItem) {
+        // Rollback qty_delivered di PO item kalau transaksi ini terikat PO.
+        // Replacement tidak pernah menambah qty_delivered, jadi tidak ada yang di-rollback.
+        if ($t->poItem && $t->kategori_keluar !== 'replacement') {
             $t->poItem->addDelivery(-$t->qty);
         }
 

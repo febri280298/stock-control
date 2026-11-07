@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Part;
+use App\Models\PoItem;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
@@ -16,7 +17,14 @@ class PartController extends Controller
 
     public function index(Request $request)
     {
-        $parts = Part::orderBy('model')->orderBy('commodity')->get();
+        // Part yang diarsipkan disembunyikan dari semua daftar & dropdown.
+        // ?archived=1 (cuma admin/pcd) menampilkan khusus yang diarsipkan.
+        $role     = $request->user()->role ?? 'user';
+        $archived = $request->boolean('archived') && in_array($role, ['admin', 'pcd']);
+
+        $parts = Part::query()
+            ->when($archived, fn ($q) => $q->whereNotNull('archived_at'), fn ($q) => $q->whereNull('archived_at'))
+            ->orderBy('model')->orderBy('commodity')->get();
         $canSeePrice = in_array($request->user()->role ?? 'user', ['admin', 'marketing']);
 
         if (!$canSeePrice) {
@@ -28,6 +36,12 @@ class PartController extends Controller
 
     public function store(Request $request)
     {
+        if ($request->filled('part_number') && Part::where('part_number', $request->part_number)->whereNotNull('archived_at')->exists()) {
+            return response()->json([
+                'message' => "Part number {$request->part_number} sudah ada di arsip. Buka Daftar Part > Tampilkan arsip, lalu pulihkan part-nya.",
+            ], 422);
+        }
+
         $request->validate([
             'commodity'   => 'required|string',
             'part_name'   => 'required|string',
@@ -35,6 +49,8 @@ class PartController extends Controller
             'supplier'    => 'nullable|string',
             'stock'       => 'integer|min:0',
             'min_stock'   => 'integer|min:1',
+            'qty_per_box' => 'nullable|integer|min:1',
+            'uniq'        => 'nullable|string|max:50',
         ]);
 
         $part = Part::create([
@@ -45,6 +61,8 @@ class PartController extends Controller
             'supplier'    => $request->supplier,
             'stock'       => $request->stock ?? 0,
             'min_stock'   => $request->min_stock ?? 1,
+            'qty_per_box' => $request->qty_per_box,
+            'uniq'        => $request->filled('uniq') ? trim($request->uniq) : null,
         ]);
 
         ActivityLogger::log($request, 'create', 'Part', $part->id, "Menambahkan part baru {$part->part_number} - {$part->part_name}");
@@ -64,9 +82,11 @@ class PartController extends Controller
             'model'       => 'nullable|string',
             'supplier'    => 'nullable|string',
             'min_stock'   => 'integer|min:1',
+            'qty_per_box' => 'nullable|integer|min:1',
+            'uniq'        => 'nullable|string|max:50',
         ]);
 
-        $before = $part->only(['part_number', 'part_name', 'model', 'commodity', 'supplier', 'min_stock']);
+        $before = $part->only(['part_number', 'part_name', 'model', 'commodity', 'supplier', 'min_stock', 'qty_per_box', 'uniq']);
 
         $part->update([
             'part_number' => $request->part_number,
@@ -75,33 +95,86 @@ class PartController extends Controller
             'commodity'   => $request->commodity,
             'supplier'    => $request->supplier,
             'min_stock'   => $request->min_stock ?? $part->min_stock,
+            'qty_per_box' => $request->qty_per_box,
+            'uniq'        => $request->filled('uniq') ? trim($request->uniq) : null,
         ]);
 
         ActivityLogger::log(
             $request, 'update', 'Part', $part->id,
             "Update data part: {$before['part_number']} -> {$part->part_number}",
-            ['before' => $before, 'after' => $part->only(['part_number', 'part_name', 'model', 'commodity', 'supplier', 'min_stock'])]
+            ['before' => $before, 'after' => $part->only(['part_number', 'part_name', 'model', 'commodity', 'supplier', 'min_stock', 'qty_per_box', 'uniq'])]
         );
 
         return response()->json(['message' => 'Part berhasil diupdate', 'part' => $part]);
     }
 
+    // DELETE /parts/{id}
+    // - Part yang belum pernah dipakai: dihapus permanen.
+    // - Part yang sudah ada di riwayat PO/transaksi: DIARSIPKAN (disembunyikan), riwayatnya tetap utuh.
     public function destroy(Request $request, $id)
     {
         $part = Part::findOrFail($id);
         $label = "{$part->part_number} - {$part->part_name}";
 
+        if ($part->archived_at) {
+            return response()->json(['message' => "Part {$label} sudah diarsipkan."], 422);
+        }
+
         try {
             $part->delete();
         } catch (\Illuminate\Database\QueryException $e) {
-            return response()->json([
-                'message' => "Part {$label} tidak bisa dihapus karena masih dipakai di riwayat PO atau transaksi. Kalau cuma mau ganti nomor/nama part, pakai fitur Edit Part.",
-            ], 422);
+            return $this->archive($request, $part, $label);
         }
 
         ActivityLogger::log($request, 'delete', 'Part', $id, "Menghapus part {$label}");
 
         return response()->json(['message' => 'Part dihapus']);
+    }
+
+    private function archive(Request $request, Part $part, string $label)
+    {
+        if ((int) $part->stock > 0) {
+            return response()->json([
+                'message' => "Part {$label} sudah dipakai di riwayat, jadi tidak bisa dihapus. Diarsipkan juga belum bisa karena stoknya masih {$part->stock}. Kosongkan stoknya dulu, lalu coba lagi.",
+            ], 422);
+        }
+
+        $openPos = PoItem::where('part_id', $part->id)
+            ->whereHas('po', fn ($q) => $q->where('status', '!=', 'closed'))
+            ->with('po')->get()->pluck('po.po_number')->unique()->values();
+
+        if ($openPos->isNotEmpty()) {
+            return response()->json([
+                'message' => "Part {$label} masih ada di PO yang belum Closed: " . $openPos->take(5)->implode(', ') . ($openPos->count() > 5 ? ' ...' : '') . '. Selesaikan PO itu dulu.',
+            ], 422);
+        }
+
+        $part->archived_at = now();
+        $part->save();
+
+        ActivityLogger::log($request, 'archive', 'Part', $part->id, "Mengarsipkan part {$label} (sudah dipakai di riwayat PO/transaksi)");
+
+        return response()->json([
+            'message'  => "Part {$label} sudah dipakai di riwayat PO/transaksi, jadi diarsipkan (disembunyikan), bukan dihapus. Riwayatnya tetap utuh.",
+            'archived' => true,
+        ]);
+    }
+
+    // POST /parts/{id}/restore -> pulihkan part yang diarsipkan (role dicek di middleware route)
+    public function restore(Request $request, $id)
+    {
+        $part = Part::findOrFail($id);
+
+        if (!$part->archived_at) {
+            return response()->json(['message' => 'Part ini tidak sedang diarsipkan.'], 422);
+        }
+
+        $part->archived_at = null;
+        $part->save();
+
+        ActivityLogger::log($request, 'restore', 'Part', $part->id, "Memulihkan part {$part->part_number} - {$part->part_name} dari arsip");
+
+        return response()->json(['message' => 'Part dipulihkan']);
     }
 
     // PUT /parts/{id}/price -> update harga part (role dicek di middleware route)

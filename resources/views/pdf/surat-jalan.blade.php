@@ -20,22 +20,39 @@
     $W_NAMA = 152.9;
     $W_PNUM = 128.2;
     $W_KET  = 42.1;
+    $W_UNIQ = 42.0;   // kolom UNIQ lebar 48pt dikurangi padding 3+3
 
     // Teks panjang dibiarkan turun ke baris berikutnya pada ukuran font penuh.
     // Tinggi tiap baris dihitung di sini supaya baris pengisi bisa menutup
     // sisanya dan batas bawah tabel tetap jatuh di 663.8pt seperti form asli.
+    // Replacement (kirim ulang part NG untuk PO yang sudah close): kalau SEMUA item replacement,
+    // lembar diberi cap "REPLACEMENT". Kalau campur, hanya baris replacement yang diberi tanda.
+    $replCount = collect($items)->filter(fn ($i) => ($i->kategori_keluar ?? null) === 'replacement')->count();
+    $allRepl   = $replCount > 0 && $replCount === collect($items)->count();
+    $mixedRepl = $replCount > 0 && !$allRepl;
+
     $rows = [];
     foreach ($items as $item) {
         $ketRaw = ($item->type === 'masuk' ? $item->supplier : $item->tujuan) ?: '-';
 
-        [$nama, $szNama] = PdfText::fitWords($item->part->part_name   ?? '-', $W_NAMA);
+        $namaRaw = $item->part->part_name ?? '-';
+        if ($mixedRepl && ($item->kategori_keluar ?? null) === 'replacement') {
+            $namaRaw .= ' [REPLACEMENT]';
+        }
+
+        [$nama, $szNama] = PdfText::fitWords($namaRaw, $W_NAMA);
         [$pnum, $szPnum] = PdfText::fitWords($item->part->part_number ?? '-', $W_PNUM);
         [$ket,  $szKet]  = PdfText::fitWords($ketRaw, $W_KET);
+
+        // UNIQ diambil dari data part; yang belum diisi tampil "-"
+        $uniqRaw = trim((string) ($item->part->uniq ?? '')) ?: '-';
+        [$uniq, $szUniq] = PdfText::fitWords($uniqRaw, $W_UNIQ);
 
         $n = max(
             PdfText::lines($nama, $W_NAMA, $szNama),
             PdfText::lines($pnum, $W_PNUM, $szPnum),
             PdfText::lines($ket,  $W_KET,  $szKet),
+            PdfText::lines($uniq, $W_UNIQ, $szUniq),
         );
 
         $rows[] = [
@@ -43,6 +60,7 @@
             'nama' => $nama, 'szNama' => $szNama,
             'pnum' => $pnum, 'szPnum' => $szPnum,
             'ket'  => $ket,  'szKet'  => $szKet,
+            'uniq' => $uniq, 'szUniq' => $szUniq,
         ];
     }
 
@@ -101,6 +119,9 @@
   .nobox    { left: 208.7pt; top: 108.8pt; width: 169.3pt; height: 22.9pt;
               border: 0.8pt solid #000; font-size: 9pt; font-weight: bold; }
   .nobox span { display: block; padding: 6pt 0 0 8pt; }
+  /* cap REPLACEMENT: di kanan kotak NO, tidak menimpa kop maupun baris info */
+  .replstamp { left: 400pt; top: 110.5pt; width: 130pt; height: 20pt; border: 1.6pt solid #000;
+               font-size: 11pt; font-weight: bold; text-align: center; line-height: 20pt; letter-spacing: 1pt; }
 
   /* ---------- baris info ---------- */
   .info { font-size: 8.5pt; }
@@ -174,6 +195,9 @@
   {{-- ===== JUDUL ===== --}}
   <div class="abs title">SURAT JALAN</div>
   <div class="abs nobox"><span>NO : {{ $no ?? '' }}</span></div>
+  @if ($allRepl)
+    <div class="abs replstamp">REPLACEMENT</div>
+  @endif
 
   {{-- ===== INFO ===== --}}
   <table class="abs info info-l">
@@ -206,7 +230,7 @@
           <td class="c" style="height:{{ $r['h'] }}pt;">{{ $r['no'] }}</td>
           <td style="font-size:{{ $r['szNama'] }}pt; line-height:{{ $LINE }}pt;">{{ $r['nama'] }}</td>
           <td style="font-size:{{ $r['szPnum'] }}pt; line-height:{{ $LINE }}pt;">{{ $r['pnum'] }}</td>
-          <td class="c"></td>
+          <td class="c" style="font-size:{{ $r['szUniq'] }}pt; line-height:{{ $LINE }}pt;">{{ $r['uniq'] }}</td>
           <td class="c">{{ $r['item']->qty }}</td>
           <td class="c">PCS</td>
           <td style="font-size:{{ $r['szKet'] }}pt; line-height:{{ $LINE }}pt;">{{ $r['ket'] }}</td>

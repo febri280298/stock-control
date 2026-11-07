@@ -26,8 +26,17 @@ class PoController extends Controller
             $query->whereIn('status', $statuses);
         }
 
-        return response()->json($query->get()->map(function ($po) {
+        $pos = $query->get();
+
+        // Total replacement per item PO (kiriman ulang part NG; tidak dihitung ke qty terkirim)
+        $replacementByItem = Transaction::whereIn('po_item_id', $pos->flatMap(fn ($p) => $p->items->pluck('id')))
+            ->where('type', 'keluar')->where('kategori_keluar', 'replacement')
+            ->selectRaw('po_item_id, SUM(qty) as total')->groupBy('po_item_id')
+            ->pluck('total', 'po_item_id');
+
+        return response()->json($pos->map(function ($po) use ($replacementByItem) {
             return [
+                'replacement_total' => (int) $po->items->sum(fn ($it) => (int) ($replacementByItem[$it->id] ?? 0)),
                 'id'              => $po->id,
                 'po_number'       => $po->po_number,
                 'po_date'         => $po->po_date,
@@ -42,6 +51,7 @@ class PoController extends Controller
                     'part_name'     => $it->part->part_name ?? '',
                     'qty_order'     => $it->qty_order,
                     'qty_delivered' => $it->qty_delivered,
+                    'replacement_qty' => (int) ($replacementByItem[$it->id] ?? 0),
                     'status'        => $it->status,
                     'batches'       => $it->batches->map(fn ($b) => [
                         'id'            => $b->id,
@@ -66,8 +76,22 @@ class PoController extends Controller
         $usedSjIds = SuratJalan::pluck('transaction_ids')->filter()->flatten()->map(fn ($v) => (int) $v)->all();
         $keluarByItem = Transaction::whereIn('po_item_id', $po->items->pluck('id'))
             ->where('type', 'keluar')
+            ->where(fn ($q) => $q->whereNull('kategori_keluar')->orWhere('kategori_keluar', '!=', 'replacement'))
             ->get(['id', 'po_item_id', 'qty'])
             ->groupBy('po_item_id');
+
+        // Riwayat replacement (kiriman ulang part NG) -> tampil terpisah, tidak masuk hitungan terkirim
+        $replacementRows = Transaction::with('part', 'user')
+            ->whereIn('po_item_id', $po->items->pluck('id'))
+            ->where('type', 'keluar')->where('kategori_keluar', 'replacement')
+            ->orderBy('date')->orderBy('id')->get();
+        $sjByTransaction = [];
+        foreach (SuratJalan::all(['id', 'no_surat_jalan', 'transaction_ids']) as $sj) {
+            foreach (($sj->transaction_ids ?? []) as $tid) {
+                $sjByTransaction[(int) $tid] = $sj->no_surat_jalan ?: ('#' . $sj->id);
+            }
+        }
+        $replacementByItem = $replacementRows->groupBy('po_item_id');
 
         return response()->json([
             'id'              => $po->id,
@@ -77,12 +101,23 @@ class PoController extends Controller
             'target_delivery' => $po->target_delivery,
             'project'         => $po->project,
             'status'          => $po->status,
+            'replacements'    => $replacementRows->map(fn ($t) => [
+                'id'          => $t->id,
+                'date'        => $t->date,
+                'part_number' => $t->part->part_number ?? '',
+                'part_name'   => $t->part->part_name ?? '',
+                'qty'         => $t->qty,
+                'keterangan'  => $t->keterangan,
+                'no_sj'       => $sjByTransaction[(int) $t->id] ?? null,
+                'input_by'    => $t->user->name ?? '-',
+            ])->values(),
             'items'           => $po->items->map(fn ($it) => [
                 'id'            => $it->id,
                 'part_number'   => $it->part->part_number ?? '',
                 'part_name'     => $it->part->part_name ?? '',
                 'qty_order'     => $it->qty_order,
                 'qty_delivered' => $it->qty_delivered,
+                'replacement_qty' => (int) $replacementByItem->get($it->id, collect())->sum('qty'),
                 'status'        => $it->status,
                 'sj_qty'        => (int) $keluarByItem->get($it->id, collect())->filter(fn ($t) => in_array((int) $t->id, $usedSjIds, true))->sum('qty'),
                 'belum_sj_qty'  => (int) $keluarByItem->get($it->id, collect())->reject(fn ($t) => in_array((int) $t->id, $usedSjIds, true))->sum('qty'),
@@ -327,6 +362,69 @@ class PoController extends Controller
             : 'Qty berhasil ditambahkan';
 
         return response()->json(['message' => $message, 'qty_order' => $item->qty_order]);
+    }
+
+    // PUT /po/{id}/items/{itemId}/revise-qty -> KURANGI qty order karena PO direvisi customer.
+    // Qty baru tidak boleh kurang dari yang sudah terkirim. Stok tidak disentuh (ini cuma data PO).
+    // Qty dikurangi dari batch terakhir yang belum terkirim; status item dan PO dihitung ulang.
+    public function reviseQty($id, $itemId, Request $request)
+    {
+        $po   = Po::findOrFail($id);
+        $item = $po->items()->findOrFail($itemId);
+
+        $data = $request->validate([
+            'qty'        => 'required|integer|min:1',
+            'keterangan' => 'required|string|max:255',
+        ], ['keterangan.required' => 'Alasan revisi wajib diisi.']);
+
+        $baru = (int) $data['qty'];
+        $lama = (int) $item->qty_order;
+
+        if ($baru >= $lama) {
+            return response()->json(['message' => "Qty baru harus lebih kecil dari qty order sekarang ({$lama}). Untuk menambah qty pakai tombol Tambah Qty."], 422);
+        }
+        if ($baru < (int) $item->qty_delivered) {
+            return response()->json(['message' => "Qty baru ({$baru}) tidak boleh kurang dari yang sudah terkirim ({$item->qty_delivered})."], 422);
+        }
+
+        DB::transaction(function () use ($item, $po, $baru, $lama) {
+            // Kurangi dari batch paling belakang, hanya bagian yang belum terkirim
+            $kurang = $lama - $baru;
+            $batches = $item->batches()->reorder('batch_number', 'desc')->get();
+            foreach ($batches as $batch) {
+                if ($kurang <= 0) break;
+                $bisa = min($kurang, $batch->qty - $batch->qty_delivered);
+                if ($bisa <= 0) continue;
+                $batch->qty -= $bisa;
+                $kurang     -= $bisa;
+                if ($batch->qty <= 0 && $batches->count() > 1) {
+                    $batch->delete();
+                } else {
+                    $batch->save();
+                }
+            }
+
+            $item->qty_order = $baru;
+            $item->status = $item->qty_delivered >= $item->qty_order
+                ? 'closed'
+                : ($item->qty_delivered > 0 ? 'partial' : 'open');
+            $item->save();
+
+            $po->refreshStatus();
+        });
+
+        $po->refresh();
+        $partNumber = $item->part->part_number ?? ('#' . $item->id);
+        ActivityLogger::log(
+            $request, 'update', 'Po', $po->id,
+            "Revisi qty (kurangi) part {$partNumber} di PO {$po->po_number}: {$lama} -> {$baru} pcs. Alasan: " . trim($data['keterangan'])
+        );
+
+        $message = $po->status === 'closed'
+            ? 'Qty berhasil direvisi. Semua part di PO ini sudah terpenuhi, PO sekarang Closed dan masuk tahap approval.'
+            : 'Qty berhasil direvisi.';
+
+        return response()->json(['message' => $message, 'qty_order' => $baru, 'po_status' => $po->status]);
     }
 
     // DELETE /po/{id}/items/{itemId} -> hapus part dari PO

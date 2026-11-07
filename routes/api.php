@@ -7,6 +7,8 @@ use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\PoController;
 use App\Http\Controllers\Api\ActivityLogController;
 use App\Http\Controllers\SuratJalanController;
+use App\Http\Controllers\TagLabelController;
+USE App\Http\Controllers\Api\PoLinkController;
 
 // Public
 Route::post('/auth/login', [AuthController::class, 'login']);
@@ -78,5 +80,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/surat-jalan/{id}/returned', [SuratJalanController::class, 'markReturned']);
         Route::delete('/surat-jalan/{id}/returned', [SuratJalanController::class, 'unmarkReturned']);
         Route::delete('/surat-jalan/{id}', [SuratJalanController::class, 'destroy']);
+        Route::get('/surat-jalan/{id}/label-info', [TagLabelController::class, 'info']);
+        Route::post('/surat-jalan/{id}/label', [TagLabelController::class, 'generate']);
+           Route::post('/parts/{id}/restore', [PartController::class, 'restore']);
+        Route::get('/surat-jalan/{id}/link-po-preview', [PoLinkController::class, 'preview']);
+        Route::post('/surat-jalan/{id}/link-po', [PoLinkController::class, 'link']);
+        Route::put('/po/{id}/items/{itemId}/revise-qty', [PoController::class, 'reviseQty']);
     });
 });
