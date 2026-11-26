@@ -82,6 +82,9 @@
         <button class="nav-link" :class="{active: page==='auditlog'}" @click="goPage('auditlog')" v-if="isAdmin">
           <i class="ti ti-shield-lock"></i> Audit Trail
         </button>
+        <button class="nav-link" :class="{active: page==='users'}" @click="goPage('users')" v-if="isAdmin">
+          <i class="ti ti-users"></i> Kelola User
+        </button>
       </div>
       <div class="nav-section" style="margin-top:8px;">
         <div class="nav-section-label">Tools</div>
@@ -132,7 +135,7 @@
           <div class="stat-card"><div class="stat-icon red"><i class="ti ti-alert-circle"></i></div><div class="stat-body"><div class="label">Habis</div><div class="value">{{ statEmpty }}</div></div></div>
           <div class="stat-card"><div class="stat-icon cyan"><i class="ti ti-clock"></i></div><div class="stat-body"><div class="label">Before QC</div><div class="value">{{ statBeforeQC }}</div></div></div>
           <div class="stat-card"><div class="stat-icon purple"><i class="ti ti-check"></i></div><div class="stat-body"><div class="label">After QC</div><div class="value">{{ statAfterQC }}</div></div></div>
-          <div class="stat-card" style="cursor:pointer;" @click="goPage('porekap')"><div class="stat-icon orange"><i class="ti ti-file-alert"></i></div><div class="stat-body"><div class="label">PO Belum Close</div><div class="value">{{ poBelumCloseCount }}</div></div></div>
+          <div class="stat-card" style="cursor:pointer;" @click="goPage('porekap')"><div class="stat-icon orange"><i class="ti ti-file-alert"></i></div><div class="stat-body"><div class="label">PO Remind</div><div class="value">{{ poBelumCloseCount }}</div></div></div>
           <div class="stat-card" style="cursor:pointer;" @click="goPage('porekap')"><div class="stat-icon green"><i class="ti ti-file-check"></i></div><div class="stat-body"><div class="label">PO Closed</div><div class="value">{{ poClosedCount }}</div></div></div>
           <div class="stat-card"><div class="stat-icon red"><i class="ti ti-x"></i></div><div class="stat-body"><div class="label">Total Reject</div><div class="value">{{ statTotalReject }}</div></div></div>
         </div>
@@ -200,7 +203,7 @@
         </div>
         <div class="card" v-if="poBelumClose.length > 0" style="border-left:3px solid var(--warning);">
           <div class="card-header">
-            <span class="card-title" style="color:var(--warning);"><i class="ti ti-file-alert"></i> PO Belum Close</span>
+            <span class="card-title" style="color:var(--warning);"><i class="ti ti-file-alert"></i> PO Remind</span>
             <span style="font-size:12px;color:var(--text-muted);cursor:pointer;" @click="goPage('porekap')">Lihat semua &rarr;</span>
           </div>
           <div class="card-body" style="padding-bottom:8px;">
@@ -472,7 +475,10 @@
                   <td class="hide-mobile">{{ po.item_count }} part</td>
                   <td><span :style="{background: poStatusBadge(po.status).bg, color: poStatusBadge(po.status).color, padding:'3px 10px', borderRadius:'6px', fontSize:'12px'}">{{ poStatusBadge(po.status).label }}</span></td>
                   <td class="hide-mobile"><span :style="{background: poApprovalBadge(po.approval_stage).bg, color: poApprovalBadge(po.approval_stage).color, padding:'3px 10px', borderRadius:'6px', fontSize:'12px'}">{{ poApprovalBadge(po.approval_stage).label }}</span></td>
-                  <td><i class="ti ti-chevron-right"></i></td>
+                  <td style="white-space:nowrap;">
+                    <button v-if="canManage && po.label_total > 0" class="btn btn-outline btn-sm" @click.stop="openPoLabelModal(po)" title="Cetak Tag Label per box"><i class="ti ti-tag"></i></button>
+                    <i class="ti ti-chevron-right"></i>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -484,7 +490,11 @@
         </div>
         <div class="card" id="po-detail-section" v-if="poDetail" style="margin-top:16px;">
           <div class="card-header">
-            <span class="card-title">Detail PO {{ poDetail.po_number }} <span v-if="poDetail.customer_id" style="font-weight:400;color:var(--text-muted);font-size:13px;">&middot; {{ poDetail.customer_id }}</span><span v-if="poDetail.project" style="font-weight:400;color:var(--text-muted);font-size:13px;">&middot; {{ poDetail.project }}</span></span>
+            <span class="card-title">Detail PO {{ poDetail.po_number }} <span v-if="poDetail.customer_id" style="font-weight:400;color:var(--text-muted);font-size:13px;">&middot; {{ poDetail.customer_id }}</span><span v-if="poDetail.project" style="font-weight:400;color:var(--text-muted);font-size:13px;">&middot; {{ poDetail.project }}</span>
+              <span style="display:inline-flex;align-items:center;gap:8px;margin-left:12px;font-weight:400;vertical-align:middle;" :title="'Terkirim ' + poProgress.done + ' dari ' + poProgress.order + ' pcs'">
+                <span style="display:inline-block;width:110px;height:8px;background:var(--surface2, #e5e7eb);border-radius:99px;overflow:hidden;"><span :style="{display:'block',height:'100%',width:poProgress.pct + '%',background: poProgress.pct >= 100 ? '#16a34a' : '#3b82f6',borderRadius:'99px'}"></span></span>
+                <b style="font-size:13px;">{{ poProgress.pct }}%</b>
+              </span></span>
             <div style="display:flex;align-items:center;gap:8px;">
               <button class="btn btn-outline btn-sm" @click="exportSinglePODetail">
                 <i class="ti ti-file-spreadsheet"></i> Export Excel
@@ -493,6 +503,10 @@
                 <i class="ti ti-upload"></i> {{ loadingImportAddQty ? 'Memproses...' : 'Import Tambah Qty' }}
               </button>
               <input type="file" ref="importAddQtyInput" accept=".xlsx,.xls" style="display:none" @change="handleImportAddQty">
+              <button v-if="canManage" class="btn btn-outline btn-sm" @click="openPoLabelModal(poDetail)" :disabled="!poDetail.label_total" :title="poLabelBadge(poDetail).title">
+                <i class="ti ti-tag"></i> Cetak Label
+                <span :style="{background: poLabelBadge(poDetail).bg, color: poLabelBadge(poDetail).color, padding:'1px 8px', borderRadius:'6px', fontSize:'11px', marginLeft:'4px', whiteSpace:'nowrap'}">{{ poLabelBadge(poDetail).label }}</span>
+              </button>
               <button class="btn btn-outline btn-sm" @click="createSJForPO(poDetail)" :disabled="loadingPendingSJ">
                 <i class="ti ti-file-invoice"></i> {{ loadingPendingSJ ? 'Mengecek...' : 'Buat Surat Jalan' }}
               </button>
@@ -500,26 +514,46 @@
             </div>
           </div>
           <div class="card-body" style="padding-bottom:0;">
-            <input class="form-ctrl" type="text" v-model="poDetailSearch" placeholder="Cari Part Number..." style="max-width:280px;">
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+              <input class="form-ctrl" type="text" v-model="poDetailSearch" placeholder="Cari Part Number..." style="max-width:280px;">
+              <button v-if="canPoOut && poOutCount > 0" class="btn btn-primary btn-sm" @click="openPoOutModal">
+                <i class="ti ti-truck-delivery"></i> Out yang dipilih ({{ poOutCount }})
+              </button>
+              <span v-else-if="canPoOut" style="font-size:12px;color:var(--text-muted);">Centang part yang <b>Ready delivery</b> untuk di-out sekaligus.</span>
+            </div>
           </div>
           <div class="card-body" style="overflow-x:auto;padding-top:12px;">
             <table class="tbl">
-              <thead><tr><th>Part</th><th>Nama Part</th><th>Order</th><th>Terkirim</th><th>Sisa</th><th>Status</th><th>Surat Jalan</th><th>Tambah Qty</th><th v-if="poDetail.approval_stage==='delivery'">Aksi</th></tr></thead>
+              <thead><tr><th v-if="canPoOut" style="width:34px;"><input type="checkbox" :checked="allReadyChecked" @change="togglePoOutAll" title="Pilih semua yang Ready delivery"></th><th>Part</th><th>Nama Part</th><th>Stok Saat Ini</th><th>Order</th><th>Terkirim</th><th>Sisa</th><th>Status</th><th>Remark</th><th>Surat Jalan</th><th>Label</th><th>Tambah Qty</th><th v-if="poDetail.approval_stage==='delivery'">Aksi</th></tr></thead>
               <tbody>
-                <tr v-if="filteredPoDetailItems.length === 0"><td :colspan="poDetail.approval_stage==='delivery' ? 9 : 8" class="no-data">Part tidak ditemukan</td></tr>
+                <tr v-if="filteredPoDetailItems.length === 0"><td :colspan="poDetail.approval_stage==='delivery' ? (canPoOut ? 13 : 12) : (canPoOut ? 12 : 11)" class="no-data">Part tidak ditemukan</td></tr>
                 <template v-for="it in filteredPoDetailItems" :key="it.id">
                 <tr>
+                  <td v-if="canPoOut"><input v-if="isReadyRow(it)" type="checkbox" :checked="!!poOutChecked[it.id]" @change="togglePoOutRow(it)"></td>
                   <td>{{ it.part_number }}</td>
                         <td>{{ it.part_name }}</td>
+                  <td style="font-weight:700;" title="Stok After QC dari Daftar Part">{{ it.stok }}</td>
                   <td>{{ it.qty_order }}</td>
                   <td>{{ it.qty_delivered }}<span v-if="it.replacement_qty > 0" style="color:#92400e;font-size:11px;margin-left:4px;" title="Dikirim ulang (replacement), tidak dihitung ke qty terkirim">(+{{ it.replacement_qty }} repl.)</span></td>
                   <td>{{ it.qty_order - it.qty_delivered }}</td>
                   <td><span :style="{background: poStatusBadge(it.status).bg, color: poStatusBadge(it.status).color, padding:'3px 10px', borderRadius:'6px', fontSize:'12px'}">{{ poStatusBadge(it.status).label }}</span></td>
                   <td>
+                    <span :style="{background: poItemRemark(it).bg, color: poItemRemark(it).color, padding:'3px 10px', borderRadius:'6px', fontSize:'12px', whiteSpace:'nowrap', fontWeight:600}">{{ poItemRemark(it).label }}</span>
+                    <div v-if="poItemRemark(it).note" style="font-size:11px;color:var(--text-muted);margin-top:2px;">{{ poItemRemark(it).note }}</div>
+                  </td>
+                  <td>
                     <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
                       <span v-if="it.sj_qty > 0" style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:6px;font-size:11px;white-space:nowrap;" title="Qty yang sudah dibuatkan Surat Jalan">SJ: {{ it.sj_qty }} pcs</span>
                       <span v-if="it.belum_sj_qty > 0" style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:6px;font-size:11px;white-space:nowrap;" title="Sudah input Keluar tapi belum dibuatkan Surat Jalan">Belum SJ: {{ it.belum_sj_qty }} pcs</span>
                       <span v-if="!(it.sj_qty > 0) && !(it.belum_sj_qty > 0)" style="color:var(--text-muted);">-</span>
+                    </div>
+                  </td>
+                  <td>
+                    <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
+                      <span v-if="it.label_qty > 0" style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:6px;font-size:11px;white-space:nowrap;" title="Qty order yang sudah dibuatkan label">Label: {{ it.label_qty }} pcs</span>
+                      <span v-if="it.belum_label_qty > 0" style="background:#fee2e2;color:#b91c1c;padding:2px 8px;border-radius:6px;font-size:11px;white-space:nowrap;" title="Qty order yang belum dibuatkan label">Belum label: {{ it.belum_label_qty }} pcs</span>
+                      <span v-if="!(it.label_qty > 0) && !(it.belum_label_qty > 0)" style="color:var(--text-muted);">-</span>
+                      <button v-if="canManage" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" @click="openPoLabelModal(poDetail, it)" title="Cetak label part ini saja"><i class="ti ti-tag"></i> Cetak</button>
                     </div>
                   </td>
                   <td>
@@ -540,7 +574,7 @@
                   </td>
                 </tr>
                 <tr v-if="it.batches && it.batches.length > 1">
-                  <td :colspan="poDetail.approval_stage==='delivery' ? 9 : 8" style="background:var(--surface-soft, #f8f9fb);padding:8px 12px;">
+                  <td :colspan="poDetail.approval_stage==='delivery' ? (canPoOut ? 13 : 12) : (canPoOut ? 12 : 11)" style="background:var(--surface-soft, #f8f9fb);padding:8px 12px;">
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
                       <span v-for="b in it.batches" :key="b.id" :style="{background: poStatusBadge(b.status).bg, color: poStatusBadge(b.status).color, padding:'3px 10px', borderRadius:'6px', fontSize:'11px'}">
                         Batch {{ b.batch_number }}: {{ b.qty_delivered }}/{{ b.qty }} pcs{{ b.target_date ? ' · target ' + b.target_date : '' }}
@@ -715,7 +749,8 @@
               <div class="form-group"><label class="form-label">Minimal Stok</label><input class="form-ctrl" type="number" v-model="newPart.min_stock" min="1"></div>
             </div>
             <div class="input-row-3">
-              <div class="form-group"><label class="form-label">Isi per Box (pcs)</label><input class="form-ctrl" type="number" v-model="newPart.qty_per_box" min="1" placeholder="Opsional"></div>
+              <div class="form-group"><label class="form-label">Qty/Kanban (pcs)</label><input class="form-ctrl" type="number" v-model="newPart.qty_per_box" min="1" placeholder="Opsional"></div>
+              <div class="form-group"><label class="form-label">Customer tujuan</label><input class="form-ctrl" type="text" v-model="newPart.plant" maxlength="60" list="plantListNew" placeholder="Contoh: TBINA Karawang"><datalist id="plantListNew"><option v-for="pl in partPlants" :key="pl" :value="pl"></option></datalist></div>
             </div>
             <button class="btn btn-primary" @click="submitTambahPart" :disabled="loadingNewPart">
               <i class="ti ti-device-floppy"></i> {{ loadingNewPart ? 'Menyimpan...' : 'Simpan Part' }}
@@ -757,6 +792,11 @@
                 <option value="">Semua Model</option>
                 <option v-for="m in partModels" :key="m" :value="m">{{ m }}</option>
               </select>
+              <select class="form-ctrl" v-model="partPlantFilter">
+                <option value="">Semua Customer</option>
+                <option v-for="pl in partPlants" :key="pl" :value="pl">{{ pl }}</option>
+                <option value="__none__">Tanpa customer</option>
+              </select>
             </div>
           </div>
           <div class="table-wrap">
@@ -764,10 +804,10 @@
               <thead>
                 <tr>
                   <th class="hide-mobile">Commodity</th><th>Part Name</th><th class="hide-mobile">UNIQ</th><th>PN</th>
-                  <th class="hide-mobile">Model</th><th class="hide-mobile">Supplier</th><th>Stok</th><th class="hide-mobile">Min</th>
+                  <th class="hide-mobile">Model</th><th class="hide-mobile">Supplier</th><th class="hide-mobile">Customer</th><th>Stok (pcs)</th><th class="hide-mobile">Min</th>
                   <th class="hide-mobile">Reject</th>
                   <th>Status</th>
-                  <th class="hide-mobile">Isi / Box</th>
+                  <th class="hide-mobile">Qty/Kanban</th>
                   <th v-if="canSeePrice" class="hide-mobile">Price Part</th>
                   <th v-if="canSeePrice" class="hide-mobile">Periode Price</th>
                   <th v-if="canSeePrice" class="hide-mobile">Tarikan Sales</th>
@@ -783,6 +823,7 @@
                   <td style="font-weight:700;color:var(--primary);white-space:nowrap;">{{ p.part_number }}</td>
                   <td class="hide-mobile"><span class="model-tag" v-if="p.model">{{ p.model }}</span><span v-else>-</span></td>
                   <td class="hide-mobile">{{ p.supplier || '-' }}</td>
+                  <td class="hide-mobile" style="white-space:nowrap;">{{ p.plant || '-' }}</td>
                   <td style="font-weight:800;text-align:center;">{{ p.stock }}</td>
                   <td class="hide-mobile">{{ p.min_stock }}</td>
                   <td class="hide-mobile" style="text-align:center;color:var(--danger);font-weight:700;">{{ p.total_reject || 0 }}</td>
@@ -865,9 +906,10 @@
                 <div class="form-group"><label class="form-label">UNIQ</label><input class="form-ctrl" type="text" v-model="editPartModal.form.uniq" maxlength="50" placeholder="Opsional"></div>
               </div>
               <div class="form-group"><label class="form-label">Supplier</label><input class="form-ctrl" type="text" v-model="editPartModal.form.supplier" placeholder="Contoh: PT Sinar Jaya"></div>
+              <div class="form-group"><label class="form-label">Customer tujuan <span style="font-weight:400;color:var(--text-muted);">(nama ini yang tampil di Delivery To Surat Jalan)</span></label><input class="form-ctrl" type="text" v-model="editPartModal.form.plant" maxlength="60" list="plantListEdit" placeholder="Contoh: TBINA Karawang"><datalist id="plantListEdit"><option v-for="pl in partPlants" :key="pl" :value="pl"></option></datalist></div>
               <div class="input-row">
                 <div class="form-group"><label class="form-label">Minimal Stok</label><input class="form-ctrl" type="number" min="1" v-model="editPartModal.form.min_stock"></div>
-                <div class="form-group"><label class="form-label">Isi per Box (pcs)</label><input class="form-ctrl" type="number" min="1" v-model="editPartModal.form.qty_per_box" placeholder="Contoh: 4"></div>
+                <div class="form-group"><label class="form-label">Qty/Kanban (pcs)</label><input class="form-ctrl" type="number" min="1" v-model="editPartModal.form.qty_per_box" placeholder="Contoh: 4"></div>
               </div>
               <div style="font-size:12px;color:var(--text-muted);margin-top:-4px;">Ganti Part Number/Part Name di sini aman — histori PO dan transaksi part ini tetap nyambung.</div>
             </div>
@@ -900,6 +942,11 @@
               </select>
               <select class="form-ctrl" v-model="historyFilter.status_qc" @change="onHistoryFilterChange" style="max-width:160px;">
                 <option value="">Semua Status QC</option><option value="Before Check QC">Before Check QC</option><option value="After Check QC">After Check QC</option>
+              </select>
+              <select class="form-ctrl" v-model="historyFilter.plant" @change="onHistoryFilterChange" style="max-width:170px;">
+                <option value="">Semua Customer</option>
+                <option v-for="pl in partPlants" :key="pl" :value="pl">{{ pl }}</option>
+                <option value="__none__">Tanpa customer</option>
               </select>
               <input class="form-ctrl" type="text" v-model="historyFilter.search" @input="onHistorySearchInput" placeholder="Cari PN / nama...">
               <button class="btn btn-primary" style="white-space:nowrap;" @click="openSJModal" :disabled="selectedIds.length===0">
@@ -946,20 +993,21 @@
               <thead>
                 <tr>
                   <th><input type="checkbox" @change="toggleSelectAll($event)" :checked="allSelected" title="Pilih semua di halaman ini"></th>
-                  <th>Tanggal</th><th>Tipe</th><th>PN</th><th>Part Name</th><th>Qty</th>
+                  <th>Tanggal</th><th>Tipe</th><th>PN</th><th>Part Name</th><th>Qty</th><th class="hide-mobile" style="text-align:center;">No. PO</th>
                   <th class="hide-mobile">QC</th><th class="hide-mobile">Supplier/Customer</th><th class="hide-mobile">Keterangan</th><th class="hide-mobile">Oleh</th>
                   <th v-if="canManage" class="hide-mobile">Aksi</th><th>QC</th><th>Share</th><th>PDF</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="historyList.length === 0"><td :colspan="canManage ? 14 : 13" class="no-data">Tidak ada data</td>
+                <tr v-if="historyList.length === 0"><td :colspan="canManage ? 15 : 14" class="no-data">Tidak ada data</td>
                 <tr v-for="h in historyList" :key="h.id">
                   <td><input type="checkbox" :value="h.id" v-model="selectedIds"></td>
                   <td class="td-date">{{ h.date }}<br><span style="color:var(--text-muted);font-size:10px;">{{ h.time || '' }}</span></td>
                   <td><span class="badge" :class="h.type === 'masuk' ? 'badge-masuk' : 'badge-keluar'">{{ h.type }}</span><span v-if="h.kategori_keluar === 'replacement'" class="badge" style="background:#fef3c7;color:#92400e;margin-left:4px;" :title="'Replacement PO ' + (h.po_number || '-')">REPLACEMENT</span></td>
                   <td style="font-weight:700;color:var(--primary);white-space:nowrap;">{{ h.part_number }}</td>
-                  <td class="td-name">{{ h.part_name }}</td>
+                  <td class="td-name">{{ h.part_name }}<div v-if="h.plant" style="font-size:10px;color:var(--text-muted);font-weight:400;"><i class="ti ti-building-factory-2"></i> {{ h.plant }}</div></td>
                   <td style="font-weight:800;text-align:center;">{{ h.qty_ok }}</td>
+                  <td class="hide-mobile" style="font-size:12px;white-space:nowrap;text-align:center;">{{ h.type === 'keluar' && h.po_number ? h.po_number : '-' }}</td>
                   <td class="hide-mobile" style="font-size:11px;">
                     <span
                       v-if="canApproveQc && h.type === 'masuk' && h.status_qc === 'Before Check QC'"
@@ -1068,9 +1116,6 @@
                       <button class="btn btn-outline btn-sm" @click="downloadSJAgain(sj.id)" title="Download ulang">
                         <i class="ti ti-download"></i>
                       </button>
-                      <button v-if="canManage" class="btn btn-outline btn-sm" @click="openLabelModal(sj)" title="Cetak Tag Label per box">
-                        <i class="ti ti-tag"></i>
-                      </button>
                       <button v-if="canManage" class="btn btn-danger-soft btn-sm" @click="deleteSJ(sj)" title="Hapus Surat Jalan">
                         <i class="ti ti-trash"></i>
                       </button>
@@ -1146,45 +1191,99 @@
         </div>
       </div>
 
-      <!-- MODAL CETAK TAG LABEL -->
-      <div v-if="labelModal.show" class="modal-backdrop" @click.self="labelModal.show=false">
-        <div class="modal-box" style="max-width:640px;">
+      <!-- MODAL OUT BARANG DARI DETAIL PO -->
+      <div v-if="poOutModal.show" class="modal-backdrop" @click.self="!poOutModal.saving && (poOutModal.show=false)">
+        <div class="modal-box" style="max-width:760px;">
           <div class="modal-header">
-            <span><i class="ti ti-tag" style="color:var(--primary);"></i> Cetak Tag Label - {{ labelModal.sj?.no_surat_jalan || '-' }}</span>
-            <button class="modal-close" @click="labelModal.show=false"><i class="ti ti-x"></i></button>
+            <span><i class="ti ti-truck-delivery" style="color:var(--primary);"></i> Out Barang - PO {{ poDetail?.po_number }}</span>
+            <button class="modal-close" @click="poOutModal.show=false"><i class="ti ti-x"></i></button>
           </div>
           <div class="modal-body">
-            <div v-if="labelModal.loading" style="padding:20px;text-align:center;color:var(--text-muted);">Memuat data...</div>
-            <template v-else-if="labelModal.info">
+            <div class="input-row">
+              <div class="form-group"><label class="form-label">Tanggal</label><input class="form-ctrl" type="date" v-model="poOutModal.date"></div>
+              <div class="form-group"><label class="form-label">Tujuan umum</label>
+                <input class="form-ctrl" type="text" v-model="poOutModal.tujuan" list="poOutTujuanOptions" placeholder="Cadangan jika Tujuan part kosong" title="Dipakai untuk part yang kolom Tujuan-nya kosong" autocomplete="off">
+                <datalist id="poOutTujuanOptions">
+                  <option value="TBINA BP"></option><option value="TBINA KP"></option><option value="PT ITSP"></option><option value="PT AHTI"></option>
+                  <option value="PT MMKI"></option><option value="PT ADM"></option><option value="ENG BTI"></option><option value="QE BTI"></option>
+                </datalist>
+              </div>
+            </div>
+            <div class="form-group"><label class="form-label">Keterangan (untuk semua part)</label>
+              <input class="form-ctrl" type="text" v-model="poOutModal.keterangan" maxlength="255" placeholder="Opsional. Tampil di History. Bisa dibedakan per part di kolom Keterangan.">
+            </div>
+            <div class="table-wrap" style="max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:8px;">
+              <table>
+                <thead><tr><th>Part</th><th style="text-align:center;">Sisa PO</th><th style="text-align:center;">Stok</th><th style="text-align:center;width:110px;">Qty Out</th><th style="min-width:150px;">Tujuan</th><th style="min-width:170px;">Keterangan</th></tr></thead>
+                <tbody>
+                  <tr v-for="r in poOutModal.rows" :key="r.po_item_id">
+                    <td style="font-size:12px;"><b>{{ r.part_number }}</b><div style="color:var(--text-muted);">{{ r.part_name }}</div></td>
+                    <td style="text-align:center;">{{ r.sisa }}</td>
+                    <td style="text-align:center;">{{ r.stok }}</td>
+                    <td style="text-align:center;"><input class="form-ctrl" type="number" min="1" :max="Math.min(r.sisa, r.stok)" v-model="r.qty" style="width:90px;text-align:center;"></td>
+                    <td><input class="form-ctrl" type="text" v-model="r.tujuan" maxlength="100" list="poOutTujuanOptions" autocomplete="off" :placeholder="poOutModal.tujuan || 'Isi tujuan'"></td>
+                    <td><input class="form-ctrl" type="text" v-model="r.keterangan" maxlength="255" :placeholder="poOutModal.keterangan || 'Opsional'"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:8px;">
+              Qty bisa dikurangi kalau yang keluar hanya sebagian. Semua part diproses bersamaan; kalau ada yang gagal, tidak ada barang yang keluar. Keterangan yang diisi ikut tampil di History. Kolom per part menimpa keterangan untuk semua part. Tujuan per part otomatis terisi dari Customer di Daftar Part; part yang customer-nya kosong memakai Tujuan umum.
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-outline" :disabled="poOutModal.saving" @click="poOutModal.show=false">Batal</button>
+            <button class="btn btn-primary" @click="submitPoOut" :disabled="poOutModal.saving">
+              <i class="ti ti-check"></i> {{ poOutModal.saving ? 'Memproses...' : 'Konfirmasi Out (' + poOutModal.rows.length + ' part)' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODAL CETAK TAG LABEL (per PO, dari Rekap PO) -->
+      <div v-if="poLabelModal.show" class="modal-backdrop" @click.self="poLabelModal.show=false">
+        <div class="modal-box" style="max-width:640px;">
+          <div class="modal-header">
+            <span><i class="ti ti-tag" style="color:var(--primary);"></i> Cetak Tag Label - PO {{ poLabelModal.po?.po_number || '-' }}</span>
+            <button class="modal-close" @click="poLabelModal.show=false"><i class="ti ti-x"></i></button>
+          </div>
+          <div class="modal-body">
+            <div v-if="poLabelModal.loading && !poLabelModal.info" style="padding:20px;text-align:center;color:var(--text-muted);">Memuat data...</div>
+            <template v-else-if="poLabelModal.info">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                <button class="btn btn-sm" :class="poLabelModal.mode==='belum' ? 'btn-primary' : 'btn-outline'" @click="setPoLabelMode('belum')">Belum dibuatkan label ({{ poLabelModal.info.count_belum }} part)</button>
+                <button class="btn btn-sm" :class="poLabelModal.mode==='semua' ? 'btn-primary' : 'btn-outline'" @click="setPoLabelMode('semua')" title="Untuk cetak ulang kalau label rusak atau hilang">Cetak ulang / semua part ({{ poLabelModal.info.count_semua }})</button>
+              </div>
               <div class="form-group"><label class="form-label">Project (judul label)</label>
-                <select class="form-ctrl" v-model="labelModal.form.project">
+                <select class="form-ctrl" v-model="poLabelModal.form.project">
                   <option value="">-- Pilih project --</option>
-                  <option v-for="m in labelModal.info.models" :key="m" :value="m">{{ m }}</option>
+                  <option v-for="m in poLabelModal.info.models" :key="m" :value="m">{{ m }}</option>
                 </select>
               </div>
               <div class="input-row">
                 <div class="form-group"><label class="form-label">Event</label>
-                  <select class="form-ctrl" v-model="labelModal.form.event">
-                    <option v-for="ev in labelModal.info.events" :key="ev" :value="ev">{{ ev }}</option>
+                  <select class="form-ctrl" v-model="poLabelModal.form.event">
+                    <option v-for="ev in poLabelModal.info.events" :key="ev" :value="ev">{{ ev }}</option>
                   </select>
                 </div>
                 <div class="form-group"><label class="form-label">Activity</label>
-                  <select class="form-ctrl" v-model="labelModal.form.activity">
-                    <option v-for="ac in labelModal.info.activities" :key="ac" :value="ac">{{ ac }}</option>
+                  <select class="form-ctrl" v-model="poLabelModal.form.activity">
+                    <option v-for="ac in poLabelModal.info.activities" :key="ac" :value="ac">{{ ac }}</option>
                   </select>
                 </div>
               </div>
 
-              <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px;">
-                Delivery Date di label: <b>{{ labelModal.info.date_text || '-' }}</b> (ikut tanggal Surat Jalan). Supplier ikut data part.
+              <div class="form-group"><label class="form-label">Delivery Date (tanggal di label)</label>
+                <input class="form-ctrl" type="date" v-model="poLabelModal.form.date" style="max-width:200px;">
               </div>
 
               <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:8px;">
                 <table>
-                  <thead><tr><th>Part</th><th style="text-align:center;">Qty SJ</th><th style="text-align:center;">Isi/Box</th><th style="text-align:center;">Label</th><th>Pembagian</th></tr></thead>
+                  <thead><tr><th style="width:34px;"><input type="checkbox" :checked="poLabelAllChecked" @change="togglePoLabelAll" title="Pilih semua part"></th><th>Part</th><th style="text-align:center;">{{ poLabelModal.mode==='belum' ? 'Qty belum label' : 'Qty order' }}</th><th style="text-align:center;">Qty/Kanban</th><th style="text-align:center;">Label</th><th>Pembagian</th></tr></thead>
                   <tbody>
-                    <tr v-if="!labelModal.info.parts.length"><td colspan="5" class="no-data">Surat Jalan ini tidak punya item</td></tr>
-                    <tr v-for="p in labelModal.info.parts" :key="p.part_number">
+                    <tr v-if="!poLabelModal.info.parts.length"><td colspan="6" class="no-data">{{ poLabelModal.mode==='belum' ? 'Semua part di PO ini sudah dibuatkan label' : 'PO ini belum punya part' }}</td></tr>
+                    <tr v-for="p in poLabelModal.info.parts" :key="p.item_id">
+                      <td><input type="checkbox" :checked="poLabelModal.selected[p.item_id]" @change="togglePoLabelRow(p)"></td>
                       <td style="font-size:12px;"><b>{{ p.part_number }}</b><div style="color:var(--text-muted);">{{ p.part_name }}</div></td>
                       <td style="text-align:center;">{{ p.qty }}</td>
                       <td style="text-align:center;">
@@ -1199,20 +1298,23 @@
               </div>
 
               <div style="margin-top:10px;font-weight:700;">
-                Total {{ labelModal.info.total_tags }} label ({{ labelModal.info.total_pages }} lembar A4)
+                Total {{ poLabelTotalTags }} label ({{ poLabelTotalPages }} lembar A4) dari {{ Object.keys(poLabelModal.selected).length }} part
               </div>
-              <div v-if="labelModal.info.unfilled_count > 0" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;border-radius:8px;padding:8px 12px;font-size:12px;margin-top:8px;">
-                <i class="ti ti-alert-triangle"></i> {{ labelModal.info.unfilled_count }} part belum punya Isi per Box, jadi seluruh qty-nya dicetak dalam 1 label. Isi dulu lewat Edit Part di Daftar Part kalau mau dibagi per box.
+              <div v-if="poLabelUnfilled > 0" style="background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;border-radius:8px;padding:8px 12px;font-size:12px;margin-top:8px;">
+                <i class="ti ti-alert-triangle"></i> {{ poLabelUnfilled }} part belum punya Qty/Kanban, jadi seluruh qty-nya dicetak dalam 1 label. Isi dulu lewat Edit Part di Daftar Part kalau mau dibagi per box.
               </div>
-              <div v-if="labelModal.info.total_tags > labelModal.info.max_tags" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;padding:8px 12px;font-size:12px;margin-top:8px;">
-                <i class="ti ti-alert-circle"></i> Jumlah label melebihi batas {{ labelModal.info.max_tags }}. Cek Isi per Box part-nya.
+              <div v-if="poLabelTotalTags > poLabelModal.info.max_tags" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;padding:8px 12px;font-size:12px;margin-top:8px;">
+                <i class="ti ti-alert-circle"></i> Jumlah label melebihi batas {{ poLabelModal.info.max_tags }}. Cek Qty/Kanban part-nya.
+              </div>
+              <div v-if="poLabelTotalTags > 0" style="font-size:12px;color:var(--text-muted);margin-top:8px;">
+                Setelah Download, part yang dicentang ditandai <b>sudah dibuatkan label</b>.
               </div>
             </template>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-outline" @click="labelModal.show=false">Batal</button>
-            <button class="btn btn-primary" @click="submitLabel" :disabled="labelModal.loading || labelModal.generating || !labelModal.info || !labelModal.info.total_tags || labelModal.info.total_tags > labelModal.info.max_tags">
-              <i class="ti ti-download"></i> {{ labelModal.generating ? 'Membuat PDF...' : 'Download' }}
+            <button class="btn btn-outline" @click="poLabelModal.show=false">Batal</button>
+            <button class="btn btn-primary" @click="submitPoLabel" :disabled="poLabelModal.loading || poLabelModal.generating || !poLabelModal.info || !poLabelTotalTags || poLabelTotalTags > poLabelModal.info.max_tags">
+              <i class="ti ti-download"></i> {{ poLabelModal.generating ? 'Membuat PDF...' : 'Download (' + poLabelTotalTags + ' label)' }}
             </button>
           </div>
         </div>
@@ -1307,6 +1409,11 @@
                 <option value="import">Import</option>
                 <option value="delete">Delete</option>
                 <option value="approve">Approve</option>
+                <option value="user_create">Tambah User</option>
+                <option value="user_update">Edit User</option>
+                <option value="user_reset_password">Reset Password</option>
+                <option value="user_deactivate">Nonaktifkan User</option>
+                <option value="user_activate">Aktifkan User</option>
               </select>
               <button class="btn btn-outline btn-sm" @click="loadActivityLogs" :disabled="loadingAuditLogs">
                 <i class="ti ti-refresh"></i> Refresh
@@ -1336,6 +1443,96 @@
         </div>
       </div>
 
+      <!-- KELOLA USER (khusus admin) -->
+      <div class="page" v-if="page==='users' && isAdmin">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title"><i class="ti ti-users"></i> Kelola User</span>
+            <span style="font-size:12px;color:var(--text-muted);">{{ activeUserCount }} aktif dari {{ users.length }} user</span>
+          </div>
+          <div class="card-body" style="padding-bottom:8px;">
+            <div class="filter-row">
+              <input class="form-ctrl" type="text" v-model="userSearch" placeholder="Cari username / email / role...">
+              <button class="btn btn-outline btn-sm" @click="loadUsers" :disabled="loadingUsers"><i class="ti ti-refresh"></i> Refresh</button>
+              <button class="btn btn-primary" style="white-space:nowrap;" @click="openAddUser"><i class="ti ti-user-plus"></i> Tambah User</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th>Login Terakhir</th><th>Aksi</th></tr>
+              </thead>
+              <tbody>
+                <tr v-if="!loadingUsers && filteredUsers.length === 0"><td colspan="6" class="no-data">Tidak ada user</td></tr>
+                <tr v-for="u in filteredUsers" :key="u.id" :style="u.is_active ? '' : 'opacity:.6;'">
+                  <td><strong>{{ u.name }}</strong><span v-if="isSelf(u)" style="font-size:11px;color:var(--text-muted);margin-left:6px;">(kamu)</span></td>
+                  <td>{{ u.email }}</td>
+                  <td><span class="badge badge-ok">{{ roleLabel(u.role) }}</span></td>
+                  <td><span class="badge" :class="u.is_active ? 'badge-ok' : 'badge-danger'">{{ u.is_active ? 'Aktif' : 'Nonaktif' }}</span></td>
+                  <td style="white-space:nowrap;">{{ u.last_login_at ? formatDateTime(u.last_login_at) : 'Belum pernah' }}</td>
+                  <td style="white-space:nowrap;">
+                    <button class="btn btn-outline btn-sm" @click="openEditUser(u)" title="Edit user"><i class="ti ti-edit"></i></button>
+                    <button class="btn btn-outline btn-sm" @click="openResetPassword(u)" title="Reset password"><i class="ti ti-key"></i></button>
+                    <button class="btn btn-outline btn-sm" @click="toggleUserActive(u)" :disabled="isSelf(u)" :title="isSelf(u) ? 'Tidak bisa menonaktifkan akun sendiri' : (u.is_active ? 'Nonaktifkan' : 'Aktifkan')">
+                      <i class="ti" :class="u.is_active ? 'ti-user-off' : 'ti-user-check'"></i>
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- MODAL TAMBAH / EDIT USER -->
+        <div v-if="userModal.show" class="modal-backdrop" @click.self="userModal.show=false">
+          <div class="modal-box">
+            <div class="modal-header">
+              <span><i class="ti ti-user" style="color:var(--primary);"></i> {{ userModal.id ? 'Edit User' : 'Tambah User' }}</span>
+              <button class="modal-close" @click="userModal.show=false"><i class="ti ti-x"></i></button>
+            </div>
+            <div class="modal-body">
+              <div class="form-group"><label class="form-label">Username *</label><input class="form-ctrl" type="text" v-model="userModal.form.name" maxlength="100" placeholder="Dipakai untuk login"></div>
+              <div class="form-group"><label class="form-label">Email *</label><input class="form-ctrl" type="email" v-model="userModal.form.email" maxlength="255" placeholder="nama@stockcontrol.com"></div>
+              <div class="form-group">
+                <label class="form-label">Role *</label>
+                <select class="form-ctrl" v-model="userModal.form.role" :disabled="userModal.id && isSelf({id: userModal.id})">
+                  <option v-for="r in ROLE_OPTIONS" :key="r.value" :value="r.value">{{ r.label }}</option>
+                </select>
+                <div v-if="userModal.id && isSelf({id: userModal.id})" style="font-size:12px;color:var(--text-muted);margin-top:4px;">Role akun sendiri tidak bisa diubah.</div>
+              </div>
+              <div v-if="!userModal.id" class="form-group"><label class="form-label">Password awal * <span style="font-weight:400;color:var(--text-muted);">(min. 6 karakter)</span></label><input class="form-ctrl" type="text" v-model="userModal.form.password" autocomplete="new-password" placeholder="Kasih tahu user-nya langsung"></div>
+              <div v-if="userModal.id" style="font-size:12px;color:var(--text-muted);">Kalau role diubah, user itu otomatis keluar dan harus login ulang. Untuk ganti password pakai tombol kunci di tabel.</div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-outline" @click="userModal.show=false">Batal</button>
+              <button class="btn btn-primary" @click="submitUser" :disabled="userModal.loading">
+                <i class="ti ti-device-floppy"></i> {{ userModal.loading ? 'Menyimpan...' : 'Simpan' }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- MODAL RESET PASSWORD -->
+        <div v-if="resetModal.show" class="modal-backdrop" @click.self="resetModal.show=false">
+          <div class="modal-box">
+            <div class="modal-header">
+              <span><i class="ti ti-key" style="color:var(--primary);"></i> Reset Password - {{ resetModal.user?.name }}</span>
+              <button class="modal-close" @click="resetModal.show=false"><i class="ti ti-x"></i></button>
+            </div>
+            <div class="modal-body">
+              <div class="form-group"><label class="form-label">Password baru * <span style="font-weight:400;color:var(--text-muted);">(min. 6 karakter)</span></label><input class="form-ctrl" type="text" v-model="resetModal.password" autocomplete="new-password" placeholder="Kasih tahu user-nya langsung"></div>
+              <div style="font-size:12px;color:var(--text-muted);">Sesi login lama user ini akan ditutup, jadi dia harus login lagi pakai password baru.</div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-outline" @click="resetModal.show=false">Batal</button>
+              <button class="btn btn-primary" @click="submitResetPassword" :disabled="resetModal.loading">
+                <i class="ti ti-key"></i> {{ resetModal.loading ? 'Menyimpan...' : 'Reset Password' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
     </div><!-- end .main -->
 
     <!-- MODAL SURAT JALAN (global, dipakai dari halaman History maupun Rekap PO) -->
@@ -1343,6 +1540,15 @@
       <div class="card" style="width:380px;margin:0;max-height:90vh;overflow-y:auto;">
         <div class="card-header"><span class="card-title">Detail Surat Jalan</span></div>
         <div class="card-body">
+          <div v-if="sjPlantMixed" style="background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:12px;color:#9a3412;">
+            <b><i class="ti ti-alert-triangle"></i> Barang yang dipilih untuk lebih dari 1 customer.</b><br>Satu Surat Jalan hanya untuk satu customer. Pilih customer untuk Surat Jalan ini:
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+              <button v-for="g in sjPlantInfo.groups" :key="g.plant" class="btn btn-outline btn-sm" style="justify-content:flex-start;" @click="pickSjPlant(g.plant)">
+                {{ g.plant }} — {{ g.count }} transaksi<span v-if="sjPlantInfo.noneIds.length"> + {{ sjPlantInfo.noneIds.length }} tanpa customer</span>
+              </button>
+            </div>
+          </div>
+          <div v-else-if="sjPlantSingle" style="font-size:12px;color:var(--text-muted);margin-bottom:10px;"><i class="ti ti-building-factory-2"></i> Customer: <b>{{ sjPlantSingle }}</b></div>
           <label style="font-size:12px;font-weight:600;">No. Surat Jalan</label>
           <input class="form-ctrl" style="margin:6px 0 12px;" v-model="sjModal.no_surat_jalan" placeholder="Contoh: SJ-001/VIII/2026">
           <label style="font-size:12px;font-weight:600;">Delivery To</label>
@@ -1361,7 +1567,7 @@
           </select>
           <div style="display:flex;gap:8px;">
             <button class="btn" style="flex:1;background:var(--surface2);color:var(--text);" @click="sjModal.show=false">Batal</button>
-            <button class="btn btn-primary" style="flex:1;" @click="submitSJModal" :disabled="sjModal.loading">
+            <button class="btn btn-primary" style="flex:1;" @click="submitSJModal" :disabled="sjModal.loading || sjPlantInfo.loading || sjPlantMixed">
               {{ sjModal.loading ? 'Membuat...' : 'Download' }}
             </button>
           </div>
@@ -1389,6 +1595,6 @@
   </div>
 </div>
 
-<script type="module" src="js/main.js?v=47"></script>
+<script type="module" src="js/main.js?v=64"></script>
 </body>
 </html>

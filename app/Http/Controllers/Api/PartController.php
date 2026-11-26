@@ -51,6 +51,7 @@ class PartController extends Controller
             'min_stock'   => 'integer|min:1',
             'qty_per_box' => 'nullable|integer|min:1',
             'uniq'        => 'nullable|string|max:50',
+            'plant'       => 'nullable|string|max:60',
         ]);
 
         $part = Part::create([
@@ -63,6 +64,7 @@ class PartController extends Controller
             'min_stock'   => $request->min_stock ?? 1,
             'qty_per_box' => $request->qty_per_box,
             'uniq'        => $request->filled('uniq') ? trim($request->uniq) : null,
+            'plant'       => $request->filled('plant') ? trim($request->plant) : null,
         ]);
 
         ActivityLogger::log($request, 'create', 'Part', $part->id, "Menambahkan part baru {$part->part_number} - {$part->part_name}");
@@ -84,9 +86,10 @@ class PartController extends Controller
             'min_stock'   => 'integer|min:1',
             'qty_per_box' => 'nullable|integer|min:1',
             'uniq'        => 'nullable|string|max:50',
+            'plant'       => 'nullable|string|max:60',
         ]);
 
-        $before = $part->only(['part_number', 'part_name', 'model', 'commodity', 'supplier', 'min_stock', 'qty_per_box', 'uniq']);
+        $before = $part->only(['part_number', 'part_name', 'model', 'commodity', 'supplier', 'min_stock', 'qty_per_box', 'uniq', 'plant']);
 
         $part->update([
             'part_number' => $request->part_number,
@@ -97,12 +100,13 @@ class PartController extends Controller
             'min_stock'   => $request->min_stock ?? $part->min_stock,
             'qty_per_box' => $request->qty_per_box,
             'uniq'        => $request->filled('uniq') ? trim($request->uniq) : null,
+            'plant'       => $request->filled('plant') ? trim($request->plant) : null,
         ]);
 
         ActivityLogger::log(
             $request, 'update', 'Part', $part->id,
             "Update data part: {$before['part_number']} -> {$part->part_number}",
-            ['before' => $before, 'after' => $part->only(['part_number', 'part_name', 'model', 'commodity', 'supplier', 'min_stock', 'qty_per_box', 'uniq'])]
+            ['before' => $before, 'after' => $part->only(['part_number', 'part_name', 'model', 'commodity', 'supplier', 'min_stock', 'qty_per_box', 'uniq', 'plant'])]
         );
 
         return response()->json(['message' => 'Part berhasil diupdate', 'part' => $part]);

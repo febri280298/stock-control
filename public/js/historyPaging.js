@@ -10,7 +10,7 @@ export function useHistoryPaging({ apiFetch, showToast }) {
   const historyPageSize = ref(25);
   const historyTotal = ref(0);
   const historyLastPage = ref(1);
-  const historyFilter = ref({ type: '', search: '', status_qc: '', date_from: '', date_to: '' });
+  const historyFilter = ref({ type: '', search: '', status_qc: '', plant: '', date_from: '', date_to: '' });
 
   let historyReqId = 0;
   let historySearchTimer = null;
@@ -22,6 +22,7 @@ export function useHistoryPaging({ apiFetch, showToast }) {
       if (historyFilter.value.type) params.append('type', historyFilter.value.type);
       if (historyFilter.value.search) params.append('search', historyFilter.value.search);
       if (historyFilter.value.status_qc) params.append('status_qc', historyFilter.value.status_qc);
+      if (historyFilter.value.plant) params.append('plant', historyFilter.value.plant);
       if (historyFilter.value.date_from) params.append('date_from', historyFilter.value.date_from);
       if (historyFilter.value.date_to) params.append('date_to', historyFilter.value.date_to);
       params.append('page', historyPage.value);
@@ -68,10 +69,10 @@ export function useHistoryPaging({ apiFetch, showToast }) {
     onHistoryFilterChange();
   }
   function resetHistoryFilter() {
-    historyFilter.value = { type: '', search: '', status_qc: '', date_from: '', date_to: '' };
+    historyFilter.value = { type: '', search: '', status_qc: '', plant: '', date_from: '', date_to: '' };
     onHistoryFilterChange();
   }
-  const historyFilterActive = computed(() => { const f = historyFilter.value; return !!(f.type || f.search || f.status_qc || f.date_from || f.date_to); });
+  const historyFilterActive = computed(() => { const f = historyFilter.value; return !!(f.type || f.search || f.status_qc || f.plant || f.date_from || f.date_to); });
   function onHistoryFilterChange() { historyPage.value = 1; loadHistory(); }
   function onHistorySizeChange() { historyPage.value = 1; loadHistory(); }
   function goHistoryPage(n) {

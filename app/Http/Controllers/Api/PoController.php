@@ -12,6 +12,7 @@ use App\Models\Transaction;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class PoController extends Controller
 {
@@ -34,8 +35,10 @@ class PoController extends Controller
             ->selectRaw('po_item_id, SUM(qty) as total')->groupBy('po_item_id')
             ->pluck('total', 'po_item_id');
 
-        return response()->json($pos->map(function ($po) use ($replacementByItem) {
-            return [
+        $labelByItem = $this->labelStatsByItem($pos->flatMap(fn ($p) => $p->items->pluck('id')));
+
+        return response()->json($pos->map(function ($po) use ($replacementByItem, $labelByItem) {
+            return $this->labelPayload($po, $labelByItem) + [
                 'replacement_total' => (int) $po->items->sum(fn ($it) => (int) ($replacementByItem[$it->id] ?? 0)),
                 'id'              => $po->id,
                 'po_number'       => $po->po_number,
@@ -92,8 +95,9 @@ class PoController extends Controller
             }
         }
         $replacementByItem = $replacementRows->groupBy('po_item_id');
+        $labelByItem = $this->labelStatsByItem($po->items->pluck('id'));
 
-        return response()->json([
+        return response()->json($this->labelPayload($po, $labelByItem) + [
             'id'              => $po->id,
             'po_number'       => $po->po_number,
             'po_date'         => $po->po_date,
@@ -117,10 +121,15 @@ class PoController extends Controller
                 'part_name'     => $it->part->part_name ?? '',
                 'qty_order'     => $it->qty_order,
                 'qty_delivered' => $it->qty_delivered,
+                'stok'          => (int) ($it->part->stock ?? 0), // stok saat ini dari Daftar Part (After QC)
+                'plant'         => $it->part->plant ?? null,      // customer tujuan dari Daftar Part
                 'replacement_qty' => (int) $replacementByItem->get($it->id, collect())->sum('qty'),
                 'status'        => $it->status,
                 'sj_qty'        => (int) $keluarByItem->get($it->id, collect())->filter(fn ($t) => in_array((int) $t->id, $usedSjIds, true))->sum('qty'),
                 'belum_sj_qty'  => (int) $keluarByItem->get($it->id, collect())->reject(fn ($t) => in_array((int) $t->id, $usedSjIds, true))->sum('qty'),
+                // Qty order item ini yang sudah / belum dibuatkan label
+                'label_qty'       => $this->labelDone($labelByItem, $it),
+                'belum_label_qty' => max(0, (int) $it->qty_order - $this->labelDone($labelByItem, $it)),
                 'batches'       => $it->batches->map(fn ($b) => [
                     'id'            => $b->id,
                     'batch_number'  => $b->batch_number,
@@ -131,6 +140,111 @@ class PoController extends Controller
                 ]),
             ]),
         ] + $this->approvalPayload($po));
+    }
+
+    // POST /po/{id}/bulk-out -> Out beberapa part sekaligus dari Detail PO (khusus yang Ready delivery).
+    // Isinya sama dengan Input Keluar kategori PO (stok turun, progress PO naik), tapi semua-atau-tidak-sama-sekali.
+    public function bulkOut($id, Request $request)
+    {
+        $request->validate([
+            'date'               => 'required|date',
+            'tujuan'             => 'nullable|string|max:100',
+            'items'              => 'required|array|min:1|max:100',
+            'items.*.po_item_id' => 'required|integer|distinct',
+            'items.*.qty'        => 'required|integer|min:1',
+            'items.*.keterangan' => 'nullable|string|max:255',
+            'items.*.tujuan'     => 'nullable|string|max:100',
+        ]);
+
+        $po = Po::findOrFail($id);
+        if ($po->approvalStage() !== 'delivery') {
+            return response()->json(['message' => 'PO ini belum masuk tahap delivery, barang belum bisa di-out dari sini.'], 422);
+        }
+
+        $created = [];
+        $lines   = [];
+
+        try {
+            DB::transaction(function () use ($request, $po, &$created, &$lines) {
+                foreach ($request->items as $row) {
+                    $item = $po->items()->lockForUpdate()->find($row['po_item_id']);
+                    if (!$item) {
+                        throw new \RuntimeException('Ada part yang bukan bagian dari PO ini.');
+                    }
+
+                    $part = Part::lockForUpdate()->find($item->part_id);
+                    $pn   = $part->part_number ?? ('#' . $item->id);
+                    $qty  = (int) $row['qty'];
+                    $sisa = (int) $item->qty_order - (int) $item->qty_delivered;
+
+                    if ($qty > $sisa) {
+                        throw new \RuntimeException("{$pn}: qty melebihi sisa PO (sisa {$sisa}).");
+                    }
+                    if (!$part || $part->stock < $qty) {
+                        throw new \RuntimeException("{$pn}: stok tidak cukup (stok " . ($part->stock ?? 0) . ", diminta {$qty}).");
+                    }
+
+                    $part->decrement('stock', $qty);
+
+                    $trx = Transaction::create([
+                        'part_id'         => $part->id,
+                        'type'            => 'keluar',
+                        'qty'             => $qty,
+                        'date'            => $request->date,
+                        'time'            => now()->format('H:i:s'),
+                        'status_qc'       => 'After Check QC',
+                        'keterangan'      => ($row['keterangan'] ?? null) ?: null, // tampil di History
+                        'tujuan'          => ($row['tujuan'] ?? null) ?: $request->tujuan, // per part, kalau kosong pakai tujuan umum
+                        'kategori_keluar' => 'po',
+                        'po_item_id'      => $item->id,
+                        'user_id'         => $request->user()->id,
+                    ]);
+                    $item->addDelivery($qty);
+
+                    $created[] = $trx->id;
+                    $lines[]   = "{$pn} x{$qty}";
+                }
+            });
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage() . ' Tidak ada barang yang di-out.'], 422);
+        }
+
+        ActivityLogger::log(
+            $request, 'create', 'Po', $po->id,
+            "Out dari Detail PO {$po->po_number}: " . count($created) . ' part (' . implode(', ', $lines) . ')'
+        );
+
+        return response()->json(['message' => count($created) . ' part berhasil di-out.', 'ids' => $created], 201);
+    }
+
+    // Status label per PO: dihitung dari QTY ORDER vs qty yang sudah dibuatkan label (po_items.label_qty).
+    // Kolom label_qty dicek dulu supaya Rekap PO tetap jalan kalau migration-nya belum dijalankan.
+    private function labelStatsByItem($itemIds)
+    {
+        if (!Schema::hasColumn('po_items', 'label_qty')) {
+            return collect();
+        }
+
+        return DB::table('po_items')->whereIn('id', $itemIds)->get(['id', 'qty_order', 'label_qty'])->keyBy('id');
+    }
+
+    private function labelDone($labelByItem, $it): int
+    {
+        $row = $labelByItem[$it->id] ?? null;
+
+        return $row ? min((int) $row->label_qty, (int) $row->qty_order) : 0;
+    }
+
+    private function labelPayload(Po $po, $labelByItem): array
+    {
+        $total = (int) $po->items->sum(fn ($it) => (int) $it->qty_order);
+        $done  = (int) $po->items->sum(fn ($it) => $this->labelDone($labelByItem, $it));
+
+        return [
+            'label_total'  => $total,  // total qty order PO ini (pcs)
+            'label_done'   => $done,   // qty yang sudah dibuatkan label (pcs)
+            'label_status' => $total === 0 ? 'none' : ($done === 0 ? 'belum' : ($done >= $total ? 'sudah' : 'sebagian')),
+        ];
     }
 
     // Susunan data approval yang dipakai bareng di index() & show()

@@ -1,16 +1,19 @@
 import { createApp, ref, computed, watch, onMounted, nextTick } from 'vue';
 import { API_URL } from './config.js?v=42';
 import { usePieChart } from './pieChart.js?v=42';
-import { usePartsPaging } from './partsPaging.js?v=42';
-import { useHistoryPaging } from './historyPaging.js?v=42';
-import { useExports } from './exportsXls.js?v=42';
-import { useSuratJalan } from './suratJalan.js?v=42';
+import { usePartsPaging } from './partsPaging.js?v=55';
+import { useHistoryPaging } from './historyPaging.js?v=55';
+import { useExports } from './exportsXls.js?v=60';
+import { useSuratJalan } from './suratJalan.js?v=56';
 import { usePO } from './po.js?v=47';
 import { usePoLink } from './poLink.js?v=46';
+import { useUsers } from './users.js?v=48';
+import { usePoLabel } from './poLabel.js?v=59';
+import { usePoOut } from './poOut.js?v=57';
 import {
   today, fmtYmd, formatDateTime, formatRupiah, formatDate, excelDateToISO,
-  poStatusBadge, poApprovalBadge,
-} from './utils.js?v=42';
+  poStatusBadge, poApprovalBadge, poItemRemark,
+} from './utils.js?v=50';
 
 createApp({
   setup() {
@@ -75,10 +78,18 @@ createApp({
     const suggests = ref({ masuk: [], keluar: [] });
     const loadingMasuk = ref(false);
     const loadingKeluar = ref(false);
-    const newPart = ref({ model: '', commodity: '', part_name: '', part_number: '', supplier: '', uniq: '', stock: 0, min_stock: 1, qty_per_box: '' });
+    const newPart = ref({ model: '', commodity: '', part_name: '', part_number: '', supplier: '', plant: '', uniq: '', stock: 0, min_stock: 1, qty_per_box: '' });
     const openPOList = ref([]);
     const poList = ref([]);
     const poDetail = ref(null);
+    // Progres PO (flat): qty terkirim / qty order seluruh part. Replacement tidak dihitung. 100% hanya kalau benar-benar semua terkirim.
+    const poProgress = computed(() => {
+      const items = poDetail.value?.items || [];
+      const order = items.reduce((n, it) => n + (Number(it.qty_order) || 0), 0);
+      const done = items.reduce((n, it) => n + Math.min(Number(it.qty_delivered) || 0, Number(it.qty_order) || 0), 0);
+      const pct = order <= 0 ? 0 : (done >= order ? 100 : Math.floor(done / order * 100));
+      return { pct, done, order };
+    });
     const loadingPO = ref(false);
     const newPO = ref({ po_number: '', po_date: today(), customer_id: '', target_delivery: '', project: '', items: [{ part_number: '', part_name: '', qty_order: '', batches: [] }] });
     // Replacement: PO yang sudah ada pengiriman (termasuk yang closed). Keluar biasa: hanya PO yang belum closed.
@@ -116,6 +127,7 @@ createApp({
     const partSearch = ref('');
     const partModelFilter = ref('');
     const partCommodityFilter = ref('');
+    const partPlantFilter = ref('');
     const timeStr = ref('');
     const dateStr = ref('');
     const statBeforeQC = ref(0);
@@ -150,6 +162,7 @@ createApp({
     const statTotalReject = computed(() => partsList.value.reduce((sum, p) => sum + (p.total_reject || 0), 0));
     const kritisItems = computed(() => partsList.value.filter(p => p.stock <= p.min_stock && p.stock > 0));
     const habisItems = computed(() => partsList.value.filter(p => p.stock === 0));
+    const partPlants = computed(() => [...new Set(partsList.value.map(p => p.plant).filter(Boolean))].sort());
     const partModels = computed(() => [...new Set(partsList.value.map(p => p.model).filter(Boolean))].sort());
     const partCommodities = computed(() => [...new Set(partsList.value.map(p => p.commodity).filter(Boolean))].sort());
 
@@ -157,9 +170,9 @@ createApp({
     const { pieDim, pieMetric, pieHover, fmtPieNum, pieGroups, pieTotal, pieData, pieCenter, pieStats, renderPie, pieHighlight } = usePieChart({ partsList, page });
 
     // Filter + pagination Daftar Part (lihat js/partsPaging.js)
-    const { applyPartFilters, filteredParts, tableParts, partPage, partPageSize, partTotal, partPageCount, pagedParts, partFrom, partTo, partPageNumbers } = usePartsPaging({ partsList, archivedParts, showArchivedParts, partSearch, partModelFilter, partCommodityFilter });
+    const { applyPartFilters, filteredParts, tableParts, partPage, partPageSize, partTotal, partPageCount, pagedParts, partFrom, partTo, partPageNumbers } = usePartsPaging({ partsList, archivedParts, showArchivedParts, partSearch, partModelFilter, partCommodityFilter, partPlantFilter });
 
-    const pageTitle = computed(() => ({ dashboard: 'Dashboard', input: 'Input Stock', po: 'Input PO', porekap: 'Rekap PO', partlist: 'Daftar Part', history: 'History Transaksi', sjhistory: 'History Surat Jalan', auditlog: 'Audit Trail' })[page.value] || '');
+    const pageTitle = computed(() => ({ dashboard: 'Dashboard', input: 'Input Stock', po: 'Input PO', porekap: 'Rekap PO', partlist: 'Daftar Part', history: 'History Transaksi', sjhistory: 'History Surat Jalan', auditlog: 'Audit Trail', users: 'Kelola User' })[page.value] || '');
     const greeting = computed(() => {
       const h = new Date().getHours();
       return h < 11 ? 'Selamat Pagi' : h < 15 ? 'Selamat Siang' : h < 19 ? 'Selamat Sore' : 'Selamat Malam';
@@ -300,6 +313,7 @@ createApp({
       if (p === 'input' && !canManage.value) { showToast('Hanya admin yang bisa input transaksi!', 'error'); return; }
       if (p === 'po' && !isAdmin.value && !isMarketing.value && !isPcd.value) { showToast('Hanya admin/marketing/pcd yang bisa input PO!', 'error'); return; }
       if (p === 'auditlog' && !isAdmin.value) { showToast('Hanya admin yang bisa lihat audit trail!', 'error'); return; }
+      if (p === 'users' && !isAdmin.value) { showToast('Hanya admin yang bisa kelola user!', 'error'); return; }
       if (p === 'sjhistory' && !canViewSJ.value) { showToast('Kamu tidak punya akses ke history surat jalan!', 'error'); return; }
       page.value = p;
       window.scrollTo(0, 0);
@@ -309,6 +323,7 @@ createApp({
       if (p === 'porekap') loadPOList();
       if (p === 'auditlog') loadActivityLogs();
       if (p === 'sjhistory') loadSJHistory();
+      if (p === 'users') loadUsers();
     }
     
     const poSuggests = ref({});
@@ -375,15 +390,15 @@ createApp({
     async function submitTambahPart() {
       loadingNewPart.value = true;
       try {
-        await apiFetch('/parts', { method: 'POST', body: JSON.stringify({ model: newPart.value.model || null, commodity: newPart.value.commodity, part_name: newPart.value.part_name, part_number: newPart.value.part_number, supplier: newPart.value.supplier || null, uniq: (newPart.value.uniq || '').trim() || null, stock: parseInt(newPart.value.stock) || 0, min_stock: parseInt(newPart.value.min_stock) || 1, qty_per_box: parseInt(newPart.value.qty_per_box) || null }) });
+        await apiFetch('/parts', { method: 'POST', body: JSON.stringify({ model: newPart.value.model || null, commodity: newPart.value.commodity, part_name: newPart.value.part_name, part_number: newPart.value.part_number, supplier: newPart.value.supplier || null, plant: (newPart.value.plant || '').trim() || null, uniq: (newPart.value.uniq || '').trim() || null, stock: parseInt(newPart.value.stock) || 0, min_stock: parseInt(newPart.value.min_stock) || 1, qty_per_box: parseInt(newPart.value.qty_per_box) || null }) });
         showToast('Part berhasil ditambahkan!');
-        newPart.value = { model: '', commodity: '', part_name: '', part_number: '', supplier: '', uniq: '', stock: 0, min_stock: 1, qty_per_box: '' };
+        newPart.value = { model: '', commodity: '', part_name: '', part_number: '', supplier: '', plant: '', uniq: '', stock: 0, min_stock: 1, qty_per_box: '' };
         await loadParts(); loadDashboard();
       } catch (err) { showToast(err.message, 'error'); }
       finally { loadingNewPart.value = false; }
     }
 
-    const partsColspan = computed(() => 11 + (canSeePrice.value ? 3 : 0) + ((canManage.value || canSeePrice.value) ? 1 : 0));
+    const partsColspan = computed(() => 12 + (canSeePrice.value ? 3 : 0) + ((canManage.value || canSeePrice.value) ? 1 : 0));
 
     const priceModal = ref({ show: false, loading: false, part: null, form: { price: '', price_valid_from: '', price_valid_until: '', tarikan_sales: '' } });
     function openPriceModal(p) {
@@ -418,13 +433,13 @@ createApp({
       finally { priceModal.value.loading = false; }
     }
 
-    const editPartModal = ref({ show: false, loading: false, part: null, form: { part_number: '', part_name: '', model: '', commodity: '', supplier: '', uniq: '', min_stock: 1, qty_per_box: '' } });
+    const editPartModal = ref({ show: false, loading: false, part: null, form: { part_number: '', part_name: '', model: '', commodity: '', supplier: '', plant: '', uniq: '', min_stock: 1, qty_per_box: '' } });
     function openEditPartModal(p) {
       editPartModal.value = {
         show: true, loading: false, part: p,
         form: {
           part_number: p.part_number, part_name: p.part_name, model: p.model || '',
-          commodity: p.commodity, supplier: p.supplier || '', uniq: p.uniq || '', min_stock: p.min_stock, qty_per_box: p.qty_per_box ?? '',
+          commodity: p.commodity, supplier: p.supplier || '', plant: p.plant || '', uniq: p.uniq || '', min_stock: p.min_stock, qty_per_box: p.qty_per_box ?? '',
         },
       };
     }
@@ -440,6 +455,7 @@ createApp({
             commodity: f.commodity, supplier: f.supplier || null, min_stock: parseInt(f.min_stock) || 1,
             qty_per_box: parseInt(f.qty_per_box) || null,
             uniq: (f.uniq || '').trim() || null,
+            plant: (f.plant || '').trim() || null,
           }),
         });
         showToast('Part berhasil diupdate!');
@@ -612,9 +628,15 @@ createApp({
     }
 
     // suratJalan -> js/suratJalan.js
-    const { sjHistory, sjHistorySearch, qcBadgeCount, sjBelumKembaliCount, filteredSJHistory, loadingSJHistory, loadSJHistory, downloadSJAgain, labelModal, openLabelModal, submitLabel, deleteSJ, previewSJ, sjEditModal, openSJEdit, submitSJEdit, returnModal, openReturnModal, submitReturn, cancelReturn, closeSJPreview, loadingPendingSJ, createSJForPO, openSJModal, downloadSJ, submitSJModal, quickDownloadSJ } = useSuratJalan({ apiFetch, canApproveQc, isAdmin, isPcd, loadPOList, pendingQcCount, poList, selectedIds, showToast, sjModal, sjPreview, token });
+    const { sjHistory, sjHistorySearch, qcBadgeCount, sjBelumKembaliCount, filteredSJHistory, loadingSJHistory, loadSJHistory, downloadSJAgain, deleteSJ, previewSJ, sjEditModal, openSJEdit, submitSJEdit, returnModal, openReturnModal, submitReturn, cancelReturn, closeSJPreview, loadingPendingSJ, createSJForPO, openSJModal, downloadSJ, submitSJModal, quickDownloadSJ, sjPlantInfo, sjPlantSingle, sjPlantMixed, pickSjPlant } = useSuratJalan({ apiFetch, canApproveQc, isAdmin, isPcd, loadPOList, pendingQcCount, poList, selectedIds, showToast, sjModal, sjPreview, token });
     // Tautkan Surat Jalan ke PO (SJ dibuat sebelum PO customer terbit) -> js/poLink.js
     const { sjOnlyNoPo, sjNoPoCount, sjRows, linkablePOs, isReplMode, linkCanSubmit, linkModal, openLinkModal, setLinkMode, onLinkPoChange, toggleLinkPart, submitLinkPO } = usePoLink({ apiFetch, showToast, poList, poDetail, sjHistory, filteredSJHistory, loadSJHistory, loadPOList, loadOpenPOList, viewPODetail });
+    // Label per PO (Rekap PO) -> js/poLabel.js
+    const { poLabelModal, poLabelBadge, openPoLabelModal, setPoLabelMode, submitPoLabel, poLabelTotalTags, poLabelTotalPages, poLabelUnfilled, poLabelAllChecked, togglePoLabelRow, togglePoLabelAll } = usePoLabel({ apiFetch, showToast, token, poDetail, loadPOList, viewPODetail });
+    // Out beberapa part dari Detail PO -> js/poOut.js
+    const { poOutChecked, poOutModal, canPoOut, isReadyRow, poOutCount, allReadyChecked, togglePoOutRow, togglePoOutAll, openPoOutModal, submitPoOut } = usePoOut({ apiFetch, showToast, canManage, poDetail, filteredPoDetailItems, viewPODetail, loadPOList, loadOpenPOList, loadParts, loadDashboard });
+    // Kelola User (admin) -> js/users.js
+    const { users, loadingUsers, userSearch, ROLE_OPTIONS, roleLabel, isSelf, filteredUsers, activeUserCount, loadUsers, userModal, openAddUser, openEditUser, submitUser, resetModal, openResetPassword, submitResetPassword, toggleUserActive } = useUsers({ apiFetch, showToast, currentUser });
     // exportsXls -> js/exportsXls.js
     const { exportCSV, loadingExportPO, exportSinglePODetail, exportPORekap, exportExcelStok } = useExports({ apiFetch, canSeePrice, partsList, poDetail, showToast });
     function shareWA(h) {
@@ -631,13 +653,16 @@ createApp({
     onMounted(() => { masuk.value.date = today(); keluar.value.date = today(); loadAll(); loadOpenPOList(); loadPOList(); if (token.value && (isAdmin.value || isPcd.value)) loadSJHistory(); });
 
     return {
+      poOutChecked, poOutModal, canPoOut, isReadyRow, poOutCount, allReadyChecked, togglePoOutRow, togglePoOutAll, openPoOutModal, submitPoOut,
+      poLabelModal, poLabelBadge, openPoLabelModal, setPoLabelMode, submitPoLabel, poLabelTotalTags, poLabelTotalPages, poLabelUnfilled, poLabelAllChecked, togglePoLabelRow, togglePoLabelAll,
+      users, loadingUsers, userSearch, ROLE_OPTIONS, roleLabel, isSelf, filteredUsers, activeUserCount, userModal, openAddUser, openEditUser, submitUser, resetModal, openResetPassword, submitResetPassword, toggleUserActive,
       token, currentUser, isDark, page, inputTab, partsList, historyList, toast,
       setHistoryRange, resetHistoryFilter, historyFilterActive,
       historyPage, historyPageSize, historyTotal, historyLastPage, historyFrom, historyTo, historyPageNumbers, onHistorySearchInput, onHistoryFilterChange, onHistorySizeChange, goHistoryPage,
       masuk, keluar, suggests, loadingMasuk, loadingKeluar,
-      newPart, loadingNewPart, partSearch, partModelFilter, partCommodityFilter, historyFilter, partsColspan,
+      newPart, loadingNewPart, partSearch, partModelFilter, partCommodityFilter, partPlantFilter, partPlants, sjPlantInfo, sjPlantSingle, sjPlantMixed, pickSjPlant, historyFilter, partsColspan,
       auditFilter, activityLogs, loadingAuditLogs, loadActivityLogs, formatDateTime,
-      sjHistory, sjHistorySearch, filteredSJHistory, sjBelumKembaliCount, loadingSJHistory, loadSJHistory, downloadSJAgain, deleteSJ, labelModal, openLabelModal, submitLabel, sjPreview, previewSJ, closeSJPreview, returnModal, openReturnModal, submitReturn, cancelReturn, sjEditModal, openSJEdit, submitSJEdit,
+      sjHistory, sjHistorySearch, filteredSJHistory, sjBelumKembaliCount, loadingSJHistory, loadSJHistory, downloadSJAgain, deleteSJ, sjPreview, previewSJ, closeSJPreview, returnModal, openReturnModal, submitReturn, cancelReturn, sjEditModal, openSJEdit, submitSJEdit,
       loadingExportAudit, exportAuditExcel,
       priceModal, openPriceModal, submitPriceUpdate, editPartModal, openEditPartModal, submitEditPart, formatRupiah, formatDate,
       importPriceFileInput, loadingImportPrice, handleImportPriceExcel, downloadPriceTemplate,
@@ -649,7 +674,7 @@ createApp({
       keluarPoItemQuery, poItemSuggests, selectedPOItem, searchPOItemSuggest, selectPOItem, keluarPoSource, isReplacement, poItemRemain,
       logout, toggleTheme, goPage, searchSuggest, selectPart, poSuggests, searchPOSuggest, selectPOPart,
       submitMasuk, submitKeluar, submitTambahPart,
-      addPOItemRow, removePOItemRow, recalcItemQty, addBatchToItem, removeBatchFromItem, batchDateTemplate, addBatchDateTemplateRow, removeBatchDateTemplateRow, applyBatchDatesToAllItems, submitPO, loadOpenPOList, loadPOList, viewPODetail, poStatusBadge,
+      addPOItemRow, removePOItemRow, recalcItemQty, addBatchToItem, removeBatchFromItem, batchDateTemplate, addBatchDateTemplateRow, removeBatchDateTemplateRow, applyBatchDatesToAllItems, submitPO, loadOpenPOList, loadPOList, viewPODetail, poProgress, poStatusBadge, poItemRemark,
       addPoItemForm, addPoItemSuggests, loadingAddPoItem, searchAddPoItemSuggest, selectAddPoItemPart, submitAddPoItem, removePOItem, addQtyModal, openAddQtyModal, submitAddQty, reviseQtyModal, openReviseQtyModal, submitReviseQty, loadingImportAddQty, handleImportAddQty,
       poApprovalBadge, canApprovePO, approvePO, loadingApprovePO,
       deletePart, deleteHistory, exportCSV, exportExcelStok, loadHistory, shareWA,

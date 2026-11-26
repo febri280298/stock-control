@@ -54,3 +54,15 @@ export function poApprovalBadge(stage) {
   return map[stage] || map.delivery;
 }
 
+
+// Remark per item di Detail PO: dibandingkan dengan SISA yang belum dikirim dan stok saat ini (stok After QC dari Daftar Part).
+//   sisa = 0           -> Sudah delivery
+//   stok >= sisa       -> Ready delivery
+//   stok <  sisa       -> Need take qty (kurang berapa pcs ikut ditampilkan)
+export function poItemRemark(it) {
+  const sisa = Math.max(0, (Number(it.qty_order) || 0) - (Number(it.qty_delivered) || 0));
+  const stok = Number(it.stok) || 0;
+  if (sisa === 0) return { label: 'Sudah delivery', bg: '#dcfce7', color: '#166534', note: '' };
+  if (stok >= sisa) return { label: 'Ready delivery', bg: '#dbeafe', color: '#1e40af', note: '' };
+  return { label: 'Need take qty', bg: '#ffedd5', color: '#c2410c', note: 'kurang ' + (sisa - stok) + ' pcs' };
+}

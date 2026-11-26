@@ -9,6 +9,7 @@ use App\Models\Transaction;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class TransactionController extends Controller
 {
@@ -31,6 +32,17 @@ class TransactionController extends Controller
         }
         if ($request->filled('date_to')) {
             $query->whereDate('date', '<=', $request->date_to);
+        }
+        // Filter plant tujuan (diambil dari data part). '__none__' = part yang plant-nya belum diisi.
+        if ($request->filled('plant')) {
+            $plant = $request->plant;
+            $query->whereHas('part', function ($q) use ($plant) {
+                if ($plant === '__none__') {
+                    $q->where(fn ($w) => $w->whereNull('plant')->orWhere('plant', ''));
+                } else {
+                    $q->where('plant', $plant);
+                }
+            });
         }
         if ($request->search) {
             $query->whereHas('part', function ($q) use ($request) {
@@ -55,6 +67,24 @@ class TransactionController extends Controller
         $query->orderBy('date', 'desc')->orderBy('id', 'desc');
 
         return response()->json($query->get()->map(fn ($t) => $this->formatTransaction($t)));
+    }
+
+    // POST /transactions/plants {ids:[...]} -> { "12": "TBINA Karawang Plant", ... }
+    // Dipakai dialog Surat Jalan: satu Surat Jalan hanya boleh untuk satu plant. Transaksi tanpa plant tidak dimasukkan.
+    public function plants(Request $request)
+    {
+        $request->validate(['ids' => 'required|array|max:1000', 'ids.*' => 'integer']);
+
+        $out = [];
+        if (Schema::hasColumn('parts', 'plant')) {
+            foreach (Transaction::with('part:id,plant')->whereIn('id', $request->ids)->get() as $t) {
+                if (!empty($t->part->plant)) {
+                    $out[$t->id] = $t->part->plant;
+                }
+            }
+        }
+
+        return response()->json((object) $out);
     }
 
     // GET /transactions/summary -> ringkasan ringan buat dashboard & badge QC (tanpa narik semua transaksi)
@@ -86,6 +116,7 @@ class TransactionController extends Controller
             'keterangan_non_po'  => $t->keterangan_non_po,
             'part_number' => $t->part->part_number ?? '',
             'part_name'   => $t->part->part_name ?? '',
+            'plant'       => $t->part->plant ?? null,
             'commodity'   => $t->part->commodity ?? '',
             'model'       => $t->part->model ?? '',
             'input_by'    => $t->user->name ?? '-',

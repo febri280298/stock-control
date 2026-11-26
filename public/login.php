@@ -233,7 +233,7 @@
 
 <script>
   // Menyesuaikan sendiri dengan lokasi halaman ini:
-  //   lokal      http://192.168.1.10/login.php -> http://192.168.1.10/api
+  //   lokal      http://192.168.1.8/login.php -> http://192.168.1.8/api
   //   production https://daylistockproject.bonecomtricom.net/login.php -> .../api
   const API_URL = location.origin + location.pathname.replace(/\/[^/]*$/, '') + '/api';
 </script>

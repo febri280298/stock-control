@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\ActivityLogController;
 use App\Http\Controllers\SuratJalanController;
 use App\Http\Controllers\TagLabelController;
 USE App\Http\Controllers\Api\PoLinkController;
+use App\Http\Controllers\Api\UserController;
 
 // Public
 Route::post('/auth/login', [AuthController::class, 'login']);
@@ -28,6 +29,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/transactions/chart', [TransactionController::class, 'chart']);
     Route::post('/transactions', [TransactionController::class, 'store']);
     Route::post('/surat-jalan', [SuratJalanController::class, 'generate']);
+    Route::post('/transactions/plants', [TransactionController::class, 'plants']);
 
     // Approve QC: admin, marketing, pcd (role "user" biasa tidak boleh)
     Route::middleware('role:admin,marketing,pcd')->group(function () {
@@ -66,6 +68,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:admin')->group(function () {
         Route::get('/activity-logs', [ActivityLogController::class, 'index']);
         Route::get('/activity-logs/export', [ActivityLogController::class, 'export']);
+        Route::get('/users', [UserController::class, 'index']);
+        Route::post('/users', [UserController::class, 'store']);
+        Route::put('/users/{id}', [UserController::class, 'update']);
+        Route::post('/users/{id}/reset-password', [UserController::class, 'resetPassword']);
+        Route::post('/users/{id}/toggle-active', [UserController::class, 'toggleActive']);
     });
 
      // Admin, pcd & marketing -> cuma LIHAT history surat jalan (baca saja)
@@ -82,9 +89,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/surat-jalan/{id}', [SuratJalanController::class, 'destroy']);
         Route::get('/surat-jalan/{id}/label-info', [TagLabelController::class, 'info']);
         Route::post('/surat-jalan/{id}/label', [TagLabelController::class, 'generate']);
-           Route::post('/parts/{id}/restore', [PartController::class, 'restore']);
+        Route::post('/parts/{id}/restore', [PartController::class, 'restore']);
         Route::get('/surat-jalan/{id}/link-po-preview', [PoLinkController::class, 'preview']);
         Route::post('/surat-jalan/{id}/link-po', [PoLinkController::class, 'link']);
         Route::put('/po/{id}/items/{itemId}/revise-qty', [PoController::class, 'reviseQty']);
+        Route::get('/po/{id}/label-info', [TagLabelController::class, 'poInfo']);
+        Route::post('/po/{id}/label', [TagLabelController::class, 'poGenerate']);
+        Route::post('/po/{id}/bulk-out', [PoController::class, 'bulkOut']);
     });
 });

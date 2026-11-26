@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 
 class AuthController extends Controller
 {
@@ -23,6 +24,17 @@ class AuthController extends Controller
 
         if (!$user || !Hash::check($request->password, $user->password)) {
             return response()->json(['message' => 'Username atau password salah!'], 401);
+        }
+
+        // User yang dinonaktifkan admin tidak boleh login. Dicek SETELAH password benar,
+        // supaya orang yang salah password tidak bisa menebak status akun.
+        // (=== false: kalau kolom is_active belum ada / belum di-migrate, login tetap jalan normal)
+        if ($user->is_active === false) {
+            return response()->json(['message' => 'Akun Anda dinonaktifkan. Hubungi admin.'], 403);
+        }
+
+        if (Schema::hasColumn('users', 'last_login_at')) {
+            $user->forceFill(['last_login_at' => now()])->save();
         }
 
         $token = $user->createToken('auth_token')->plainTextToken;

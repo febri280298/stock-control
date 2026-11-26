@@ -1,15 +1,17 @@
 // Filter + pagination Daftar Part (dikerjakan di tampilan; semua part diunduh sekali).
 import { ref, computed, watch } from 'vue';
 
-export function usePartsPaging({ partsList, archivedParts, showArchivedParts, partSearch, partModelFilter, partCommodityFilter }) {
+export function usePartsPaging({ partsList, archivedParts, showArchivedParts, partSearch, partModelFilter, partCommodityFilter, partPlantFilter }) {
   function applyPartFilters(list) {
     const s = partSearch.value.toLowerCase();
     const m = partModelFilter.value.toLowerCase();
     const c = partCommodityFilter.value.toLowerCase();
+    const pl = partPlantFilter.value;
     return list.filter(p =>
       (!s || p.part_number.toLowerCase().includes(s) || p.part_name.toLowerCase().includes(s) || (p.uniq || '').toLowerCase().includes(s) || (p.commodity || '').toLowerCase().includes(s)) &&
       (!m || (p.model || '').toLowerCase() === m) &&
-      (!c || (p.commodity || '').toLowerCase() === c)
+      (!c || (p.commodity || '').toLowerCase() === c) &&
+      (!pl || (pl === '__none__' ? !p.plant : p.plant === pl))
     );
   }
   const filteredParts = computed(() => applyPartFilters(partsList.value));
@@ -36,7 +38,7 @@ export function usePartsPaging({ partsList, archivedParts, showArchivedParts, pa
     return out;
   });
   // Cari/filter/ganti ukuran halaman/toggle arsip -> balik ke halaman 1
-  watch([partSearch, partModelFilter, partCommodityFilter, partPageSize, showArchivedParts], () => { partPage.value = 1; });
+  watch([partSearch, partModelFilter, partCommodityFilter, partPlantFilter, partPageSize, showArchivedParts], () => { partPage.value = 1; });
   // Kalau data menyusut (misal habis hapus/arsip) dan halaman aktif kelewat, mundur ke halaman terakhir
   watch(partPageCount, (c) => { if (partPage.value > c) partPage.value = c; });
 

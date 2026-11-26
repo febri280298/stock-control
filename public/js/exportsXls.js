@@ -1,6 +1,6 @@
 // Dipecah dari main.js (Tahap 3). Isi fungsi tidak diubah, hanya dipindah.
 import { ref } from 'vue';
-import { formatDate, poStatusBadge } from './utils.js?v=42';
+import { formatDate, poStatusBadge, poItemRemark } from './utils.js?v=50';
 
 export function useExports({ apiFetch, canSeePrice, partsList, poDetail, showToast }) {
   async function exportCSV() {
@@ -45,28 +45,29 @@ export function useExports({ apiFetch, canSeePrice, partsList, poDetail, showToa
       ['Project', po.project || '-'],
       ['Status', poStatusBadge(po.status).label],
       [],
-      ['Part Number', 'Part Name', 'Qty Order', 'Qty Terkirim', 'Sisa', 'Status'],
+      ['Part Number', 'Part Name', 'Stok Saat Ini', 'Qty Order', 'Qty Terkirim', 'Sisa', 'Status', 'Remark'],
     ];
 
     po.items.forEach(it => {
-      rows.push([it.part_number, it.part_name, it.qty_order, it.qty_delivered, it.qty_order - it.qty_delivered, poStatusBadge(it.status).label]);
+      const rm = poItemRemark(it);
+      rows.push([it.part_number, it.part_name, it.stok ?? 0, it.qty_order, it.qty_delivered, it.qty_order - it.qty_delivered, poStatusBadge(it.status).label, rm.label + (rm.note ? ` (${rm.note})` : '')]);
       if (it.batches && it.batches.length > 1) {
         it.batches.forEach(b => {
           const label = poStatusBadge(b.status).label + (b.target_date ? ` (target ${b.target_date})` : '');
-          rows.push(['', `   ↳ Batch ${b.batch_number}`, b.qty, b.qty_delivered, b.qty - b.qty_delivered, label]);
+          rows.push(['', `   ↳ Batch ${b.batch_number}`, '', b.qty, b.qty_delivered, b.qty - b.qty_delivered, label, '']);
         });
       }
     });
 
     const ws = XLSX.utils.aoa_to_sheet(rows);
-    ws['!cols'] = [{ wch: 18 }, { wch: 32 }, { wch: 12 }, { wch: 13 }, { wch: 10 }, { wch: 22 }];
+    ws['!cols'] = [{ wch: 18 }, { wch: 32 }, { wch: 14 }, { wch: 12 }, { wch: 13 }, { wch: 10 }, { wch: 22 }, { wch: 26 }];
 
     const headerRowIdx = 6;
-    for (let c = 0; c < 6; c++) {
+    for (let c = 0; c < 8; c++) {
       const addr = XLSX.utils.encode_cell({ r: headerRowIdx, c });
       if (ws[addr]) ws[addr].s = { font: { bold: true, color: { rgb: 'FFFFFF' } }, fill: { fgColor: { rgb: '5F6FFF' } }, alignment: { horizontal: 'center' } };
     }
-    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: headerRowIdx, c: 0 }, e: { r: rows.length - 1, c: 5 } }) };
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: headerRowIdx, c: 0 }, e: { r: rows.length - 1, c: 7 } }) };
 
     const sheetName = ('PO ' + po.po_number).replace(/[\[\]\*\/\\\?:]/g, '-').substring(0, 31);
     const wb = XLSX.utils.book_new();
@@ -123,11 +124,12 @@ export function useExports({ apiFetch, canSeePrice, partsList, poDetail, showToa
           'UNIQ': p.uniq || '-',
           'Part Number': p.part_number,
           'Supplier': p.supplier || '-',
+          'Customer': p.plant || '-',
           'Sisa Stok': p.stock,
           'Minimal Stok': p.min_stock,
           'Reject': p.total_reject || 0,
           'Status': p.stock === 0 ? 'HABIS' : p.stock <= p.min_stock ? 'KRITIS' : 'OK',
-          'Isi per Box': p.qty_per_box || '-',
+          'Qty/Kanban': p.qty_per_box || '-',
         };
         if (withPrice) {
           row['Price Part'] = p.price ? parseFloat(p.price) : '-';

@@ -38,40 +38,7 @@ export function useSuratJalan({ apiFetch, canApproveQc, isAdmin, isPcd, loadPOLi
     } catch (err) { showToast(err.message, 'error'); }
   }
 
-  // ---------- Cetak Tag Label per box (dari isi Surat Jalan) ----------
-  const labelModal = ref({ show: false, loading: false, generating: false, sj: null, info: null, form: { project: '', event: 'PROJECT', activity: 'MPT' } });
-  async function openLabelModal(sj) {
-    labelModal.value = { show: true, loading: true, generating: false, sj, info: null, form: { project: '', event: 'PROJECT', activity: 'MPT' } };
-    try {
-      const info = await apiFetch('/surat-jalan/' + sj.id + '/label-info');
-      labelModal.value.info = info;
-      labelModal.value.form = { project: info.default_project || '', event: info.default_event, activity: info.default_activity };
-    } catch (err) {
-      labelModal.value.show = false;
-      showToast(err.message, 'error');
-    } finally { labelModal.value.loading = false; }
-  }
-  async function submitLabel() {
-    const m = labelModal.value;
-    if (!m.form.project) { showToast('Pilih project dulu!', 'error'); return; }
-    m.generating = true;
-    try {
-      const res = await fetch(API_URL + '/surat-jalan/' + m.sj.id + '/label', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/pdf', 'Authorization': 'Bearer ' + token.value },
-        body: JSON.stringify(m.form),
-      });
-      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || 'Gagal membuat label'); }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = 'tag-label-' + (m.sj.no_surat_jalan || m.sj.id).toString().replace(/[^A-Za-z0-9_-]+/g, '-') + '.pdf'; a.click();
-      URL.revokeObjectURL(url);
-      showToast('Tag label berhasil didownload!');
-      m.show = false;
-    } catch (err) { showToast(err.message, 'error'); }
-    finally { m.generating = false; }
-  }
+  // Cetak Tag Label sekarang ada di Rekap PO -> js/poLabel.js
 
   async function deleteSJ(sj) {
     const label = sj.no_surat_jalan || ('#' + sj.id);
@@ -162,6 +129,38 @@ export function useSuratJalan({ apiFetch, canApproveQc, isAdmin, isPcd, loadPOLi
     sjPreview.value = { show: false, url: '', loading: false };
   }
 
+  // ---------- Plant: satu Surat Jalan hanya untuk satu plant ----------
+  // groups: [{plant, count}] ; noneIds: transaksi tanpa plant (boleh ikut plant mana saja) ; idsByPlant: {plant:[id]}
+  const sjPlantInfo = ref({ loading: false, groups: [], noneIds: [], idsByPlant: {} });
+  const sjPlantSingle = computed(() => sjPlantInfo.value.groups.length === 1 ? sjPlantInfo.value.groups[0].plant : '');
+  const sjPlantMixed = computed(() => sjPlantInfo.value.groups.length > 1);
+  let sjLeftoverIds = [];
+  let sjFromPO = false;
+  async function loadSjPlants() {
+    sjPlantInfo.value = { loading: true, groups: [], noneIds: [], idsByPlant: {} };
+    sjLeftoverIds = [];
+    try {
+      const ids = [...selectedIds.value];
+      const map = await apiFetch('/transactions/plants', { method: 'POST', body: JSON.stringify({ ids }) });
+      const idsByPlant = {}; const noneIds = [];
+      ids.forEach(id => { const pl = map[id]; if (pl) (idsByPlant[pl] = idsByPlant[pl] || []).push(id); else noneIds.push(id); });
+      const groups = Object.keys(idsByPlant).sort().map(plant => ({ plant, count: idsByPlant[plant].length }));
+      sjPlantInfo.value = { loading: false, groups, noneIds, idsByPlant };
+      if (groups.length === 1 && !sjModal.value.delivery_to) sjModal.value.delivery_to = groups[0].plant;
+    } catch (e) {
+      // Gagal ambil info plant -> lanjut seperti biasa (tanpa pemisahan)
+      sjPlantInfo.value = { loading: false, groups: [], noneIds: [], idsByPlant: {} };
+    }
+  }
+  function pickSjPlant(plant) {
+    const info = sjPlantInfo.value;
+    const keep = [...(info.idsByPlant[plant] || []), ...info.noneIds];
+    sjLeftoverIds = info.groups.filter(g => g.plant !== plant).flatMap(g => info.idsByPlant[g.plant]);
+    selectedIds.value = keep;
+    sjModal.value.delivery_to = plant;
+    sjPlantInfo.value = { ...info, groups: [{ plant, count: (info.idsByPlant[plant] || []).length }], idsByPlant: { [plant]: info.idsByPlant[plant] || [] } };
+  }
+
   const loadingPendingSJ = ref(false);
   async function createSJForPO(po) {
     loadingPendingSJ.value = true;
@@ -173,12 +172,16 @@ export function useSuratJalan({ apiFetch, canApproveQc, isAdmin, isPcd, loadPOLi
       }
       selectedIds.value = res.transaction_ids;
       sjModal.value = { show: true, delivery_to: '', date: '', no_surat_jalan: '', project: '', no_po: res.po_number, loading: false };
+      sjFromPO = true;
+      loadSjPlants();
     } catch (err) { showToast(err.message, 'error'); }
     finally { loadingPendingSJ.value = false; }
   }
 
   function openSJModal() {
     sjModal.value = { show: true, delivery_to: '', date: '', no_surat_jalan: '', project: '', no_po: '', loading: false };
+    sjFromPO = false;
+    loadSjPlants();
     if (!poList.value.length) loadPOList();
   }
 
@@ -200,6 +203,7 @@ export function useSuratJalan({ apiFetch, canApproveQc, isAdmin, isPcd, loadPOLi
   }
 
   async function submitSJModal() {
+    if (sjPlantMixed.value) { showToast('Pilih customer dulu: satu Surat Jalan hanya untuk satu customer.', 'error'); return; }
     sjModal.value.loading = true;
     await downloadSJ(selectedIds.value, sjModal.value.delivery_to, sjModal.value.date, {
       no_surat_jalan: sjModal.value.no_surat_jalan,
@@ -208,12 +212,14 @@ export function useSuratJalan({ apiFetch, canApproveQc, isAdmin, isPcd, loadPOLi
     });
     sjModal.value.loading = false;
     sjModal.value.show = false;
-    selectedIds.value = [];
+    // Dari Rekap PO: sisa plant lain dibuat SJ-nya lewat tombol lagi (otomatis muncul lagi di 'pending'). Dari History: sisa tetap tercentang.
+    selectedIds.value = sjFromPO ? [] : sjLeftoverIds;
+    sjLeftoverIds = [];
   }
 
   async function quickDownloadSJ(h) {
     await downloadSJ([h.id], '', h.date);
   }
 
-  return { sjHistory, sjHistorySearch, qcBadgeCount, sjBelumKembaliCount, filteredSJHistory, loadingSJHistory, loadSJHistory, downloadSJAgain, labelModal, openLabelModal, submitLabel, deleteSJ, previewSJ, sjEditModal, openSJEdit, submitSJEdit, returnModal, openReturnModal, submitReturn, cancelReturn, closeSJPreview, loadingPendingSJ, createSJForPO, openSJModal, downloadSJ, submitSJModal, quickDownloadSJ };
+  return { sjHistory, sjHistorySearch, qcBadgeCount, sjBelumKembaliCount, filteredSJHistory, loadingSJHistory, loadSJHistory, downloadSJAgain, deleteSJ, previewSJ, sjEditModal, openSJEdit, submitSJEdit, returnModal, openReturnModal, submitReturn, cancelReturn, closeSJPreview, loadingPendingSJ, createSJForPO, openSJModal, downloadSJ, submitSJModal, quickDownloadSJ, sjPlantInfo, sjPlantSingle, sjPlantMixed, pickSjPlant };
 }

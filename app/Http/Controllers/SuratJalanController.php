@@ -28,6 +28,15 @@ class SuratJalanController extends Controller
             ->orderBy('id')
             ->get();
 
+        // Satu Surat Jalan hanya untuk satu customer/plant. Part tanpa plant boleh ikut plant mana saja.
+        $plants = $items->map(fn ($t) => trim((string) ($t->part->plant ?? '')))
+            ->filter()->unique()->values();
+        if ($plants->count() > 1) {
+            return response()->json([
+                'message' => 'Satu Surat Jalan hanya untuk satu customer/plant. Barang yang dipilih untuk: ' . $plants->implode(', ') . '. Pisahkan dulu per customer.',
+            ], 422);
+        }
+
         $date = $request->date
             ? date('d-m-Y', strtotime($request->date))
             : '';
